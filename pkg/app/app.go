@@ -12,6 +12,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/brickbay/bricks-go/internal/clock"
 )
 
 // ErrorKind classifies an AppError.
@@ -120,32 +122,11 @@ type Request struct {
 
 // Timer is a one-shot deadline handle. Done becomes ready once the duration
 // elapses; Stop releases the handle without firing.
-type Timer interface {
-	Done() <-chan struct{}
-	Stop()
-}
+type Timer = clock.Timer
 
 // Clock supplies timers for the shutdown deadline. SystemClock is the
 // production implementation; tests may supply a controlled one.
-type Clock interface {
-	NewTimer(d time.Duration) Timer
-}
+type Clock = clock.TimerClock
 
 // SystemClock is the real-time Clock backed by the standard library timer.
-type SystemClock struct{}
-
-// NewTimer implements Clock.
-func (SystemClock) NewTimer(d time.Duration) Timer {
-	rt := &systemTimer{done: make(chan struct{})}
-	rt.timer = time.AfterFunc(d, func() { close(rt.done) })
-	return rt
-}
-
-type systemTimer struct {
-	done  chan struct{}
-	timer *time.Timer
-}
-
-func (t *systemTimer) Done() <-chan struct{} { return t.done }
-
-func (t *systemTimer) Stop() { t.timer.Stop() }
+type SystemClock = clock.SystemTimerClock

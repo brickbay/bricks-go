@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"github.com/brickbay/bricks-go/internal/clock"
 )
 
 // State reports where a Breaker is in its lifecycle.
@@ -45,15 +47,10 @@ func (s State) String() string {
 // Clock supplies the current time for cooldown checks and opening timestamps.
 // SystemClock is the production implementation; tests can inject a fixed
 // clock so cooldowns advance without sleeping.
-type Clock interface {
-	Now() time.Time
-}
+type Clock = clock.Clock
 
 // SystemClock is the real-time Clock backed by time.Now.
-type SystemClock struct{}
-
-// Now implements Clock.
-func (SystemClock) Now() time.Time { return time.Now() }
+type SystemClock = clock.SystemClock
 
 // Policy describes when a Breaker opens, when it closes, and how long it
 // stays open.

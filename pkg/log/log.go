@@ -17,7 +17,8 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"time"
+
+	"github.com/brickbay/bricks-go/internal/clock"
 )
 
 // Level is the severity of a record and the threshold a Logger emits.
@@ -110,15 +111,10 @@ func ParseFormat(text string) (Format, error) {
 // Clock supplies the timestamp for each emitted record. SystemClock is the
 // production implementation; tests can inject a fixed clock so records are
 // byte-for-byte deterministic.
-type Clock interface {
-	Now() time.Time
-}
+type Clock = clock.Clock
 
 // SystemClock is the real-time Clock backed by time.Now.
-type SystemClock struct{}
-
-// Now implements Clock.
-func (SystemClock) Now() time.Time { return time.Now() }
+type SystemClock = clock.SystemClock
 
 // Options configures a Logger. The zero value selects Info, Text, the
 // process standard error stream, and the system clock.

@@ -76,6 +76,7 @@
 │   ├── retry/retry.ascii        # backoff schedule and attempt loop contract
 │   └── circuit/circuit.ascii    # breaker states, cooldowns, and probes contract
 ├── internal/
+│   ├── clock/                   # shared Clock, SystemClock, Timer, TimerClock seams
 │   └── yaml/                    # YAML subset parser shared inside the module
 ├── pkg/cli/                    # the cli brick
 │   ├── args.go                 # Args accessors, Provided, Set, Positional, CommandPath

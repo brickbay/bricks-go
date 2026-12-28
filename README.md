@@ -139,6 +139,7 @@ bricks-go/
     circuit/
       circuit.ascii     breaker states, cooldowns, and probes contract
   internal/
+    clock/          shared time and timer seams for bricks
     yaml/           YAML subset parser shared by pkg/cfg
   pkg/
     cli/            brick source, tests, README, manifest
