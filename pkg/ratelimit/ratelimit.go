@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/brickbay/bricks-go/internal/backoff"
 	"github.com/brickbay/bricks-go/internal/clock"
 )
 
@@ -107,7 +108,7 @@ func New(policy Policy) (*Limiter, error) {
 	}
 	wait := policy.Wait
 	if wait == nil {
-		wait = defaultWait
+		wait = backoff.Wait
 	}
 	return &Limiter{
 		limit:    limit,
@@ -239,20 +240,4 @@ func (l *Limiter) refillLocked(now time.Time) {
 		return
 	}
 	l.tokens += int(whole * limit)
-}
-
-// defaultWait blocks for delay or until ctx is canceled, leaving no timer
-// running when it returns.
-func defaultWait(ctx context.Context, delay time.Duration) error {
-	if delay <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }

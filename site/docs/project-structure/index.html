@@ -78,6 +78,7 @@
 │   ├── circuit/circuit.ascii    # breaker states, cooldowns, and probes contract
 │   └── ratelimit/ratelimit.ascii # token bucket refills, admission, and waits contract
 ├── internal/
+│   ├── backoff/                 # shared backoff schedule and context-aware wait
 │   ├── clock/                   # shared Clock, SystemClock, Timer, TimerClock seams
 │   └── yaml/                    # YAML subset parser shared inside the module
 ├── pkg/cli/                    # the cli brick

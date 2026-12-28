@@ -2,7 +2,7 @@
 
 A retry brick for Go apps: one `Do` seam that runs an attempt until it succeeds, the caller declines to retry, the attempt ceiling is reached, or the context is canceled, with validated exponential backoff, an optional delay cap, proportional jitter from an injectable sample source, and a context-aware wait callback.
 
-It has no dependencies beyond the standard library. It owns no global state and imports no other brick: an app builds a `Policy`, passes it to `retry.Do`, and reads retry settings from `cfg` or `cli` values itself. The accepted behavior contract is `ascii/retry/retry.ascii`.
+It has no dependencies beyond the standard library. The backoff schedule and default wait use `internal/backoff`, shared inside the module and not importable by consumers. It owns no global state and imports no other brick: an app builds a `Policy`, passes it to `retry.Do`, and reads retry settings from `cfg` or `cli` values itself. The accepted behavior contract is `ascii/retry/retry.ascii`.
 
 Rendered docs: [Using the retry brick](https://brickbay.github.io/bricks-go/docs/retry/).
 

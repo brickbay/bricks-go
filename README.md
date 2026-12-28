@@ -144,6 +144,7 @@ bricks-go/
     ratelimit/
       ratelimit.ascii   token bucket refills, admission, and waits contract
   internal/
+    backoff/        shared backoff schedule and context-aware wait for bricks
     clock/          shared time and timer seams for bricks
     yaml/           YAML subset parser shared by pkg/cfg
   pkg/

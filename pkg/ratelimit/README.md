@@ -2,7 +2,7 @@
 
 A token bucket rate limiter brick for Go apps: one `Limiter` seam that admits a call when a token is available, rejects it otherwise, and waits through an injectable callback until a token is available, with a validated policy, zero-value defaults, and an injectable clock.
 
-It has no dependencies beyond the standard library. It owns no global state and imports no other brick: an app builds a `Policy`, calls `ratelimit.New`, and calls `Allow` or `Wait` on the limiter. The accepted behavior contract is `ascii/ratelimit/ratelimit.ascii`.
+It has no dependencies beyond the standard library. The default wait uses `internal/backoff`, shared inside the module and not importable by consumers. It owns no global state and imports no other brick: an app builds a `Policy`, calls `ratelimit.New`, and calls `Allow` or `Wait` on the limiter. The accepted behavior contract is `ascii/ratelimit/ratelimit.ascii`.
 
 Rendered docs: [Using the ratelimit brick](https://brickbay.github.io/bricks-go/docs/ratelimit/).
 

@@ -20,6 +20,8 @@ import (
 	"math"
 	"math/rand/v2"
 	"time"
+
+	"github.com/brickbay/bricks-go/internal/backoff"
 )
 
 // Policy describes how Do schedules attempts and decides whether a failure
@@ -108,11 +110,17 @@ func Do(ctx context.Context, policy Policy, attempt func(context.Context) error)
 	}
 	wait := policy.Wait
 	if wait == nil {
-		wait = defaultWait
+		wait = backoff.Wait
 	}
 	randFn := policy.Rand
 	if randFn == nil {
 		randFn = rand.Float64
+	}
+	schedule := backoff.Policy{
+		Initial:    policy.Initial,
+		Max:        policy.Max,
+		Multiplier: policy.Multiplier,
+		Jitter:     policy.Jitter,
 	}
 	var last error
 	for n := 1; n <= maxAttempts; n++ {
@@ -135,9 +143,9 @@ func Do(ctx context.Context, policy Policy, attempt func(context.Context) error)
 		if n == maxAttempts {
 			break
 		}
-		delay := rawDelay(policy, n)
+		delay := backoff.RawDelay(schedule, n)
 		if delay > 0 && policy.Jitter > 0 {
-			delay = jitteredWait(policy, delay, randFn())
+			delay = backoff.JitteredWait(schedule, delay, randFn())
 		}
 		if delay > 0 {
 			if err := wait(ctx, delay); err != nil {
@@ -175,93 +183,4 @@ func validate(p Policy) error {
 		return invalid("jitter", "must be between 0 and 1")
 	}
 	return nil
-}
-
-// maxDuration is the largest representable duration, where uncapped growth
-// saturates instead of wrapping.
-const maxDuration = time.Duration(math.MaxInt64)
-
-// rawDelay computes the delay after failedAttempt failed attempts: initial
-// multiplied once per earlier failure, truncated to whole nanoseconds, then
-// capped at Max or saturated at the largest duration.
-func rawDelay(p Policy, failedAttempt int) time.Duration {
-	if failedAttempt < 1 || p.Initial <= 0 {
-		return 0
-	}
-	delay := p.Initial
-	if p.Max > 0 && delay > p.Max {
-		delay = p.Max
-	}
-	m := p.Multiplier
-	if m == 0 {
-		m = 1
-	}
-	for n := 1; n < failedAttempt; n++ {
-		if m == 1 || delay == maxDuration || (p.Max > 0 && delay == p.Max) {
-			break
-		}
-		next := scale(delay, m)
-		if p.Max > 0 {
-			if next >= p.Max {
-				delay = p.Max
-				break
-			}
-			delay = next
-			continue
-		}
-		if next <= delay {
-			break
-		}
-		delay = next
-	}
-	return delay
-}
-
-// scale multiplies a duration by a positive factor, truncating to whole
-// nanoseconds and saturating at the largest representable duration.
-func scale(d time.Duration, m float64) time.Duration {
-	f := float64(d) * m
-	if f >= float64(maxDuration) {
-		return maxDuration
-	}
-	return time.Duration(f)
-}
-
-// jitteredWait shrinks raw by jitter times one sample, clamped to 0..1, so
-// the wait stays in [raw*(1-jitter), raw] and never goes negative.
-func jitteredWait(p Policy, raw time.Duration, sample float64) time.Duration {
-	if raw <= 0 || p.Jitter == 0 || sample <= 0 {
-		return raw
-	}
-	j := p.Jitter
-	if j > 1 {
-		j = 1
-	}
-	if sample > 1 {
-		sample = 1
-	}
-	reduction := float64(raw) * j * sample
-	if reduction <= 0 {
-		return raw
-	}
-	if reduction >= float64(raw) {
-		return 0
-	}
-	return raw - time.Duration(reduction)
-}
-
-// defaultWait sleeps for delay on a timer and returns as soon as ctx is
-// canceled, leaving no timer running when it returns.
-func defaultWait(ctx context.Context, delay time.Duration) error {
-	if delay <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
