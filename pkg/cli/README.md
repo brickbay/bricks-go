@@ -306,7 +306,7 @@ make test
 ## Brick metadata
 
 - **Name:** `cli`
-- **Manifest:** `pkg/cli/manifest.json`
+- **Manifest:** `pkg/cli/brick.json`
 - **Type:** brick (utility, no port)
 - **Kind:** linked
 - **Concurrency:** safe

@@ -12,7 +12,7 @@ Each brick is a small, dependency-light Go package behind one seam, with a manif
 | --- | --- | --- |
 | [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), and injectable output. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md` and `pkg/cli/manifest.json`.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md` and `pkg/cli/brick.json`.
 
 ## Install
 
@@ -38,7 +38,7 @@ Go does not require `pkg/`; this repo follows the hangarbay project layout. Bina
 
 ## Adding a brick
 
-Add `pkg/<name>/` with the package, tests, `README.md`, and `manifest.json`, then list it in the table above. A brick may depend on the standard library and shared port modules; it must not import another brick or an app.
+Add `pkg/<name>/` with the package, tests, `README.md`, and `brick.json`, then list it in the table above. A brick may depend on the standard library and shared port modules; it must not import another brick or an app.
 
 ## Development
 
