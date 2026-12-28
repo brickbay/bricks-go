@@ -39,6 +39,7 @@
       <a href="../retry/">Using the retry brick</a>
       <a href="../circuit/">Using the circuit brick</a>
       <a href="../ratelimit/">Using the ratelimit brick</a>
+      <a href="../cache/">Using the cache brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -76,7 +77,8 @@
 │   ├── log/logging.ascii        # levels, fields, encoders, and logger seam
 │   ├── retry/retry.ascii        # backoff schedule and attempt loop contract
 │   ├── circuit/circuit.ascii    # breaker states, cooldowns, and probes contract
-│   └── ratelimit/ratelimit.ascii # token bucket refills, admission, and waits contract
+│   ├── ratelimit/ratelimit.ascii # token bucket refills, admission, and waits contract
+│   └── cache/cache.ascii        # expiry, LRU eviction, and clock boundaries contract
 ├── internal/
 │   ├── backoff/                 # shared backoff schedule and context-aware wait
 │   ├── clock/                   # shared Clock, SystemClock, Timer, TimerClock seams
@@ -100,6 +102,7 @@
 ├── pkg/retry/                  # the retry brick: policy, backoff, attempt loop
 ├── pkg/circuit/                # the circuit brick: policy, states, probes
 ├── pkg/ratelimit/              # the ratelimit brick: token bucket, allow, wait
+├── pkg/cache/                  # the cache brick: TTL, LRU order, clock expiry
 ├── pkg/log/                    # the log brick
 │   ├── log.go                  # Level, Format, Options, Logger, New, With, Err
 │   ├── field.go                # field constructors, value kinds, text and JSON forms
@@ -115,7 +118,8 @@
 │   ├── log/main.go             # structured logging example
 │   ├── retry/main.go           # backoff retry example
 │   ├── circuit/main.go         # circuit breaker example
-│   └── ratelimit/main.go       # token bucket limiter example
+│   ├── ratelimit/main.go       # token bucket limiter example
+│   └── cache/main.go           # in-memory cache example
 ├── Makefile                    # build, test, vet, fmt, check, site targets
 ├── go.mod                      # module github.com/brickbay/bricks-go
 └── README.md</pre></div>
@@ -144,9 +148,11 @@
         <tr><td>Circuit behavior contract</td><td><code>ascii/circuit/circuit.ascii</code></td></tr>
         <tr><td>Rate limiter refills and waits</td><td><code>pkg/ratelimit/ratelimit.go</code></td></tr>
         <tr><td>Ratelimit behavior contract</td><td><code>ascii/ratelimit/ratelimit.ascii</code></td></tr>
-        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code>, <code>pkg/cfg/brick.json</code>, <code>pkg/app/brick.json</code>, <code>pkg/log/brick.json</code>, <code>pkg/retry/brick.json</code>, <code>pkg/circuit/brick.json</code>, <code>pkg/ratelimit/brick.json</code></td></tr>
+        <tr><td>Cache expiry, eviction, and operations</td><td><code>pkg/cache/cache.go</code></td></tr>
+        <tr><td>Cache behavior contract</td><td><code>ascii/cache/cache.ascii</code></td></tr>
+        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code>, <code>pkg/cfg/brick.json</code>, <code>pkg/app/brick.json</code>, <code>pkg/log/brick.json</code>, <code>pkg/retry/brick.json</code>, <code>pkg/circuit/brick.json</code>, <code>pkg/ratelimit/brick.json</code>, <code>pkg/cache/brick.json</code></td></tr>
         <tr><td>User-facing docs source</td><td><code>README.md</code>, <code>pkg/*/README.md</code>, <code>site/</code></td></tr>
-        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code>, <code>examples/cfg</code>, <code>examples/app</code>, <code>examples/log</code>, <code>examples/retry</code>, <code>examples/circuit</code>, <code>examples/ratelimit</code></td></tr>
+        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code>, <code>examples/cfg</code>, <code>examples/app</code>, <code>examples/log</code>, <code>examples/retry</code>, <code>examples/circuit</code>, <code>examples/ratelimit</code>, <code>examples/cache</code></td></tr>
         <tr><td>Tests</td><td><code>pkg/*/*_test.go</code>, <code>site/site_test.go</code></td></tr>
         <tr><td>CI and Pages workflows</td><td><code>.github/workflows/ci.yml</code>, <code>.github/workflows/pages.yml</code></td></tr>
       </table>

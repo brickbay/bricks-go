@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the cache brick · bricks-go docs</title>
+<meta name="description" content="Use the cache brick for a small, concurrency-safe in-memory key/value cache with validated policy defaults, optional TTL and capacity, lazy expiry from an injectable clock, and LRU eviction.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
+      <a href="../app/">Using the app brick</a>
+      <a href="../log/">Using the log brick</a>
+      <a href="../retry/">Using the retry brick</a>
+      <a href="../circuit/">Using the circuit brick</a>
+      <a href="../ratelimit/">Using the ratelimit brick</a>
+      <a class="active" href="./">Using the cache brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / cache</div>
+    <h1>Using the cache brick</h1>
+    <p class="lead">Store string values under string keys with an optional fixed TTL and capacity,
+    lazy expiry from an injectable clock, and least-recently-used eviction.</p>
+
+    <p><code>cache</code> is one seam with no dependencies beyond the standard library. It
+    imports no other brick: an app builds a <code>Policy</code>, calls <code>cache.New</code>,
+    and calls <code>Get</code>, <code>Set</code>, <code>Delete</code>, or <code>Len</code> on
+    the cache.</p>
+
+    <h2 id="when-to-use-it">When to reach for the cache brick</h2>
+    <ul>
+      <li>Values should live in memory for a predictable TTL and expire without a background goroutine.</li>
+      <li>Memory must be bounded by a capacity with least-recently-used eviction.</li>
+      <li>Expired entries should be removed before live entries are evicted.</li>
+      <li>Tests must advance expiry without sleeping.</li>
+      <li>Invalid settings should fail before any cache exists.</li>
+      <li>Concurrent callers must share one cache safely without a framework.</li>
+    </ul>
+
+    <h2 id="quick-start">Quick start</h2>
+    <p>A zero <code>Policy</code> is an unbounded cache whose entries never expire. Set the fields
+    you need; omitted fields have deliberate zero-value meanings.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>c, err := cache.New(cache.Policy{
+	Capacity: 1000,
+	TTL:      time.Minute,
+})
+if err != nil {
+	// cache: invalid policy: &lt;field&gt;: &lt;rule&gt;
+}
+c.Set("user:42", "ada")
+if value, ok := c.Get("user:42"); ok {
+	// hit; the entry is now most recently used
+}
+c.Delete("user:42")
+count := c.Len()</pre></div>
+
+    <h2 id="policy">Policy</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Field</th><th>Zero meaning</th><th>Notes</th></tr>
+        <tr><td><code>Capacity</code></td><td>Unbounded</td><td>Maximum number of entries. Negative is rejected.</td></tr>
+        <tr><td><code>TTL</code></td><td>No expiry</td><td>Lifetime of each entry from its last <code>Set</code>. Negative is rejected.</td></tr>
+        <tr><td><code>Clock</code></td><td>System clock</td><td>Supplies the current time for expiry checks.</td></tr>
+      </table>
+    </div>
+    <p>Validation runs before any clock call or state change and checks fields in order:
+    <code>Capacity</code>, <code>TTL</code>. An invalid policy returns <code>nil</code> and an
+    error wrapping <code>ErrInvalidPolicy</code> and naming the field.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>c, err := cache.New(cache.Policy{Capacity: -1})
+if errors.Is(err, cache.ErrInvalidPolicy) {
+	// cache: invalid policy: capacity: must not be negative
+}</pre></div>
+    <p><code>Clock</code> is never inspected for validity, so an absent clock is always accepted.
+    Caches created from one <code>Policy</code> value share no state.</p>
+
+    <h2 id="entries">Entries, expiry, and eviction</h2>
+    <p>Entries are stored as text values under text keys in recency order. An entry is expired
+    when the observed clock time is at or after its expiry time. Expiry is lazy: entries are
+    removed by the operation that observes them, with no background cleanup goroutine.</p>
+    <ul>
+      <li><strong>Set</strong> — inserts a new entry or replaces an existing one, marks it most
+      recently used, and refreshes its expiry to <code>now + TTL</code> when <code>TTL</code> is
+      positive.</li>
+      <li><strong>Get</strong> — returns a live value and marks the entry most recently used. An
+      absent or expired key returns <code>("", false)</code>; an expired entry is removed.</li>
+      <li><strong>Delete</strong> — removes a live entry and returns <code>true</code>. It removes
+      an expired entry and returns <code>false</code>, so a miss never returns true for stale
+      data.</li>
+      <li><strong>Len</strong> — removes every expired entry and returns the count of live
+      entries without changing recency order.</li>
+    </ul>
+    <p>When <code>Capacity</code> is positive and <code>Set</code> inserts a new key while the
+    cache is full, expired entries are removed first using the observed time. If live entries
+    still fill the cache, the least recently used entry is evicted. Updating an existing key
+    never evicts. <code>Capacity: 0</code> never evicts.</p>
+    <p>With <code>Capacity: 2</code>, <code>TTL: 0</code>:</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Step</th><th>Cache state (most to least recent)</th></tr>
+        <tr><td><code>Set("a", "1")</code></td><td><code>a</code></td></tr>
+        <tr><td><code>Set("b", "2")</code></td><td><code>b</code>, <code>a</code></td></tr>
+        <tr><td><code>Get("a")</code> returns <code>1</code>, <code>true</code></td><td><code>a</code>, <code>b</code></td></tr>
+        <tr><td><code>Set("c", "3")</code> evicts <code>b</code></td><td><code>c</code>, <code>a</code></td></tr>
+        <tr><td><code>Get("b")</code> returns <code>""</code>, <code>false</code></td><td><code>c</code>, <code>a</code></td></tr>
+      </table>
+    </div>
+
+    <h2 id="clock">Clock calls and concurrency</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Operation</th><th>Clock calls</th></tr>
+        <tr><td><code>Set</code></td><td>Once when <code>TTL</code> is positive; never when <code>TTL</code> is 0</td></tr>
+        <tr><td><code>Get</code></td><td>Once when the key is present and <code>TTL</code> is positive; never on a miss or when <code>TTL</code> is 0</td></tr>
+        <tr><td><code>Delete</code></td><td>Once when the key is present and <code>TTL</code> is positive; never on a miss or when <code>TTL</code> is 0</td></tr>
+        <tr><td><code>Len</code></td><td>Once when <code>TTL</code> is positive; never when <code>TTL</code> is 0</td></tr>
+      </table>
+    </div>
+    <p>A panic from the clock propagates unrecovered. The lock is released and entries and recency
+    stay unchanged, so the cache remains usable if the caller recovers. All methods are safe for
+    concurrent use; one lock guards entries, expiry timestamps, and recency order, and the clock
+    is called while that lock is held.</p>
+
+    <h2 id="tests">Deterministic tests</h2>
+    <p>Inject a <code>Clock</code> so expiry is deterministic without sleeping.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type manualClock struct{ now time.Time }
+
+func (c *manualClock) Now() time.Time          { return c.now }
+func (c *manualClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
+clock := &amp;manualClock{now: time.Unix(0, 0)}
+c, _ := cache.New(cache.Policy{Capacity: 100, TTL: time.Minute, Clock: clock})
+c.Set("key", "value")
+clock.Advance(time.Minute)
+_, ok := c.Get("key") // false: expired at exactly TTL</pre></div>
+
+    <h2 id="composition">Compose with cfg and cli</h2>
+    <p>Bricks do not import each other. Parse cache settings at the app level and pass a
+    <code>Policy</code> in:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>conf := cfg.New(
+	cfg.Defaults(map[string]string{
+		"cache.capacity": "1000",
+		"cache.ttl":      "1m",
+	}),
+	cfg.Env(os.Environ(), cfg.EnvPrefix("APP_")),
+	cfg.Flags(a.Set()),
+)
+capacity, err := conf.Int("cache.capacity")
+if err != nil {
+	return err
+}
+ttl, err := conf.Duration("cache.ttl")
+if err != nil {
+	return err
+}
+c, err := cache.New(cache.Policy{
+	Capacity: capacity,
+	TTL:      ttl,
+})
+if err != nil {
+	return err
+}
+c.Set("user:42", "ada")</pre></div>
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/cache/main.go"><code>examples/cache</code></a>.</p>
+
+    <h2 id="contract">Contract and source</h2>
+    <p>The accepted behavior is in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/cache/cache.ascii"><code>ascii/cache/cache.ascii</code></a>.
+    Package docs and failure modes live in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/cache/README.md"><code>pkg/cache/README.md</code></a>
+    and <code>pkg/cache/brick.json</code>.</p>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#policy">Policy</a>
+      <a href="#entries">Entries and eviction</a>
+      <a href="#clock">Clock calls and concurrency</a>
+      <a href="#tests">Deterministic tests</a>
+      <a href="#composition">Compose with cfg and cli</a>
+      <a href="#contract">Contract</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

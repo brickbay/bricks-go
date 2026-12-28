@@ -1,0 +1,267 @@
+module cache.cache
+
+# Accepted contract for the cache brick: one in-memory cache seam that stores
+# text values under text keys with an optional fixed time-to-live and an
+# optional capacity. It provides a validated policy with zero-value meanings,
+# lazy expiry checks from an injectable clock, least-recently-used eviction,
+# and concurrency-safe state guarded by one lock.
+#
+# External concepts, represented as opaque handles here: Time is an instant
+# supplied by a clock; Duration is a span of time; Fault is a failure value
+# returned by an operation; Clock is a source of the current time and defaults
+# to a concurrency-safe system clock. The cache assumes the clock is
+# non-decreasing; a backward jump is evaluated as supplied.
+#
+# Out of scope by decision, not by omission: persistence, disk or network
+# backends, background expiry or cleanup goroutines, per-entry TTLs, arbitrary
+# value types, eviction policies other than least-recently-used, metrics or
+# logging hooks, expiry callbacks, distribution or cross-process state, and
+# importing another brick. An app that reads cache settings from cfg or cli
+# parses them itself and passes a Policy value in.
+
+type Time = Text
+
+type Duration = Text
+
+type Fault = Text
+
+type Clock = {
+  now: () -> Time
+}
+
+type Policy = {
+  capacity: Integer,
+  ttl: Duration,
+  clock: ?Clock
+}
+
+type PolicyFault = {
+  field: Text,
+  message: Text
+}
+
+type Cache = {
+  policy: Policy
+}
+
+feature Configuration
+  input: Policy
+  output: ?PolicyFault
+
+  architecture policy-validation
+    +-------------------+   checked in    +---------------------+
+    | Policy value      |---------------->| Accepted policy     |
+    | caller-supplied   |  field order    | capacity and ttl    |
+    +-------------------+                 +---------------------+
+             |
+             | rejected field
+             v
+    +-------------------+
+    | PolicyFault       |
+    | field + message   |
+    +-------------------+
+
+  relationships none: a policy is an immutable value validated before a
+  cache exists; it owns no entities.
+
+  operation validate(policy: Policy) -> ?PolicyFault
+    MUST accept a zero Policy and read zero fields as: capacity 0 means
+    unbounded, ttl 0 means entries never expire, and clock the system clock.
+    MUST check fields in this order and report the first rejected field:
+    capacity, ttl.
+    MUST reject capacity below 0 as field "capacity".
+    MUST reject ttl below 0 as field "ttl".
+    MUST NOT inspect clock, so an absent clock is never invalid.
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned PolicyFault.
+
+  algorithm effective_policy
+    1. capacity is capacity, where 0 means unbounded
+    2. ttl is ttl, where 0 means no entry expires
+    3. clock is the policy clock, defaulting to a concurrency-safe system clock
+
+  example zero-policy
+    policy: zero value
+    => validate reports no fault, the cache is unbounded, entries never
+       expire, and the clock is the system clock
+
+  example invalid-field-order
+    policy: capacity -1, ttl -1ns
+    => validate reports field "capacity" only, as the first rejected field
+       in declaration order
+
+feature Cache
+  input: { policy: Policy, key: Text, value: Text }
+  output: { cache: Cache, value: Text, found: Boolean, removed: Boolean, count: Integer }
+
+  architecture cache-lru
+    +-------------------+   live hit    +---------------------+
+    | Access entry      |-------------->| Mark most recently  |
+    | Get, Set, Delete  |  non-expired  | used and return     |
+    +---------+---------+               +---------------------+
+              |
+              | absent or expired
+              v
+    +-------------------+               +---------------------+
+    | Remove stale slot |-------------->| Report miss/false   |
+    | if present        |               | or expiring count   |
+    +-------------------+               +---------------------+
+
+  relationships cache-model
+    +-------+  has-a 1          +--------+
+    | Cache |------------------>| Policy |
+    +-------+  fixed at new     +--------+
+    |       |  has-a 1          +-------+
+    |       +------------------>| Clock |
+    |       |  default when     +-------+
+    |       |  absent
+    |       |  has-a 0..capacity +-------+
+    |       +------------------>| Entry |
+    +-------+  in recency order +-------+
+
+  operation new(policy: Policy) -> (Cache, ?PolicyFault)
+    MUST validate policy using validate before constructing a cache.
+    MUST return no cache and the PolicyFault when policy is rejected.
+    MUST return an empty cache with the effective capacity, ttl, and clock
+    when policy is accepted.
+    MUST NOT call the clock before returning a cache.
+    MUST keep all mutable state inside one cache: caches constructed from one
+    Policy value share no state.
+
+  operation get(cache: Cache, key: Text) -> (Text, Boolean)
+    MUST return the stored value and true when key has an entry that is not
+    expired at the observed time.
+    MUST return empty text and false when key is absent or expired.
+    MUST remove an expired entry before returning empty text and false.
+    MUST mark a live entry as most recently used before returning its value.
+    MUST NOT consult the clock when key is absent or ttl is 0.
+    MUST consult the clock exactly once when key is present and ttl is
+    positive.
+    MUST propagate a clock panic unrecovered, releasing the lock and leaving
+    entries and recency unchanged.
+
+  operation set(cache: Cache, key: Text, value: Text) -> None
+    MUST insert a new entry or replace the value of an existing entry.
+    MUST mark the entry as most recently used.
+    MUST replace the expiry with the observed time plus ttl when ttl is
+    positive.
+    MUST NOT consult the clock when ttl is 0.
+    MUST consult the clock exactly once when ttl is positive.
+    MUST, when ttl is positive, treat an entry as expired when the observed
+    time is at or after its expiry time.
+    MUST, when capacity is positive and inserting a new key while the cache
+    is at capacity, remove all expired entries using the observed time first
+    and then evict the least recently used entry if the cache is still at
+    capacity before inserting the new entry.
+    MUST NOT evict an entry when replacing an existing key or when capacity
+    is 0.
+    MUST keep the entry count at or below capacity when capacity is positive.
+    MUST propagate a clock panic unrecovered, releasing the lock and leaving
+    entries and recency unchanged.
+
+  operation delete(cache: Cache, key: Text) -> Boolean
+    MUST return false without consulting the clock when key is absent.
+    MUST remove an expired entry and return false when key is present, ttl is
+    positive, and the observed time is at or after the expiry time.
+    MUST remove a live entry and return true when key is present and not
+    expired.
+    MUST NOT consult the clock when ttl is 0.
+    MUST consult the clock exactly once when key is present and ttl is
+    positive.
+    MUST propagate a clock panic unrecovered, releasing the lock and leaving
+    entries and recency unchanged.
+
+  operation len(cache: Cache) -> Integer
+    MUST return the number of entries that are live at the observed time.
+    MUST NOT consult the clock when ttl is 0.
+    MUST consult the clock exactly once when ttl is positive.
+    MUST remove all expired entries when ttl is positive before returning.
+    MUST NOT change the recency order of live entries.
+    MUST propagate a clock panic unrecovered, releasing the lock and leaving
+    entries and recency unchanged.
+
+  decision lookup-outcome
+    if key is absent
+      then return empty text and false
+    else if ttl is positive and now is at or after the entry expiry
+      then remove the entry and return empty text and false
+    else mark the entry most recently used and return its value and true
+
+  decision make-room
+    if capacity is 0 or key already exists
+      then keep the existing entries
+    else if the cache is below capacity
+      then keep the existing entries
+    else remove every expired entry using the observed time
+    if capacity is positive and the cache is still at capacity
+      then evict the least recently used entry
+    else keep the remaining entries
+
+  sequence set-evict-get
+    +---------+                 +-------+                 +-------+
+    | Caller  |                 | Cache |                 | Clock |
+    +----+----+                 +---+---+                 +---+---+
+         |                          |                         |
+         | set(a, 1)                |                         |
+         |------------------------->| make room; store a      |
+         |                          |                         |
+         | set(b, 2)                |                         |
+         |------------------------->| make room; store b      |
+         |                          |                         |
+         | get(a)                   |                         |
+         |------------------------->| clock.now()             |
+         |                          |------------------------>|
+         |                          |<------------------------| t0
+         |<-------------------------| "1", true; a is MRU     |
+         |                          |                         |
+         | set(c, 3)                |                         |
+         |------------------------->| evict LRU b; store c    |
+         |                          |                         |
+         | get(b)                   |                         |
+         |------------------------->| clock.now()             |
+         |                          |------------------------>|
+         |                          |<------------------------| t0
+         |<-------------------------| "", false               |
+         |                          |                         |
+
+  example zero-policy-unbounded
+    policy: zero value
+    set(a, 1), set(b, 2), set(c, 3)
+    => all three entries are stored, len reports 3, and the clock is never
+       consulted
+
+  example lru-eviction
+    policy: capacity 2, ttl 0
+    set(a, 1), set(b, 2), get(a) returns 1 and true, set(c, 3)
+    => b is evicted as least recently used; get(b) returns empty and false;
+       get(a) returns 1 and get(c) returns 3; len reports 2
+
+  example expired-entries-free-capacity
+    policy: capacity 2, ttl 10s; clock at t0
+    set(a, 1) at t0; set(b, 2) at t0+5s; get(a) at t0+9s; set(c, 3) at t0+10s
+    => a is expired at t0+10s and removed before eviction, so live b is kept
+       and c is inserted; get(b) and get(c) both return true and len reports 2
+
+  example ttl-boundary
+    policy: ttl 10s; clock at t0
+    set(a, 1) at t0; get(a) at t0+9s; get(a) at t0+10s
+    => get at t0+9s returns 1 and true; get at t0+10s removes the expired
+       entry and returns empty and false
+
+  example delete-expired
+    policy: ttl 10s; clock at t0
+    set(a, 1) at t0; advance to t0+10s; delete(a)
+    => delete returns false and removes the expired entry; len reports 0
+
+  example concurrent-access
+    policy: capacity 100, ttl 1m
+    concurrent set, get, delete, and len calls
+    => all calls are safe and the entry count never exceeds capacity
+
+  # Concurrency and safety
+
+  MUST be safe for concurrent get, set, delete, and len calls with all mutable
+  entries, expiry timestamps, and recency order guarded by one lock.
+  MUST consult the clock while holding that lock.
+  MUST NOT recover from a panic raised by the clock; the panic propagates to
+  the caller.

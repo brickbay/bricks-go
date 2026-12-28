@@ -14,6 +14,7 @@ build:
 	$(GO) build -o bin/retry ./examples/retry
 	$(GO) build -o bin/circuit ./examples/circuit
 	$(GO) build -o bin/ratelimit ./examples/ratelimit
+	$(GO) build -o bin/cache ./examples/cache
 
 test:
 	$(GO) test -race ./...

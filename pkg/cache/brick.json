@@ -1,0 +1,31 @@
+{
+  "name": "cache",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/cache",
+  "spec": "1.x",
+  "when_to_use": "Apps that need a small in-memory string cache with validated policy defaults, optional fixed TTL and capacity, lazy expiry from an injectable clock, least-recently-used eviction, expired-entry cleanup before eviction, and concurrency-safe state without a framework or global state.",
+  "failure_modes": [
+    "an invalid policy returns an error wrapping ErrInvalidPolicy that names the field and rule before any clock call; fields are checked in order capacity, ttl",
+    "a zero Policy is valid: capacity 0 is unbounded, ttl 0 means entries never expire, and a nil Clock uses the system clock",
+    "New returns an empty cache without calling the clock, and caches constructed from one Policy value share no state",
+    "operations with ttl 0 never consult the clock; Set and Len with positive ttl consult it once, and Get or Delete consult it once only when the key is present and never when the key is absent",
+    "an entry is expired when the observed time is at or after the stored expiry time; Get and Delete remove expired entries and report a miss, and Len removes every expired entry before counting",
+    "Set replaces an existing entry, refreshes its expiry when ttl is positive, and marks it most recently used without evicting anything",
+    "Set inserting a new key while capacity is positive and full removes all expired entries with the observed time first, then evicts the least recently used entry only if the cache is still full, and never evicts when capacity is 0",
+    "a live Get hit marks the entry most recently used; Len does not change recency order",
+    "a panic from the clock propagates unrecovered, releases the lock, and leaves entries and recency unchanged",
+    "Get, Set, Delete, and Len are safe for concurrent calls with all mutable state guarded by one lock"
+  ]
+}

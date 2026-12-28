@@ -159,6 +159,12 @@
         <span>Token bucket refills, non-blocking Allow, cancellation-aware Wait, injectable clock.</span>
         <span class="arrow">→</span>
       </a>
+      <a class="card" href="docs/cache/">
+        <span class="icon-tile tile-green" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v13H4z"/><path d="M4 7l8-4 8 4"/><path d="M9 12h6"/></svg></span>
+        <b>Using the cache brick</b>
+        <span>TTL expiry, LRU eviction, clock-driven checks, and concurrency-safe access.</span>
+        <span class="arrow">→</span>
+      </a>
     </div>
   </section>
 
@@ -338,6 +344,27 @@
       </table>
     </div>
     <p><a href="docs/ratelimit/">Read the guide →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>The cache brick</h2>
+    <p><code>cache</code> stores string values under string keys with an optional fixed
+    <code>TTL</code> and <code>Capacity</code>, checks expiry lazily from an injectable clock,
+    removes expired entries before LRU eviction, and guards all state with one lock.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>what you get</th></tr>
+        <tr><td>Policy</td><td><code>Capacity</code>, <code>TTL</code>, <code>Clock</code></td></tr>
+        <tr><td>Operations</td><td><code>Get</code>, <code>Set</code>, <code>Delete</code>, <code>Len</code></td></tr>
+        <tr><td>Expiry</td><td>Fixed TTL checked lazily; expired entries removed on observation</td></tr>
+        <tr><td>Eviction</td><td>Expired entries removed first, then the least recently used entry</td></tr>
+        <tr><td>Tests</td><td>Injectable <code>Clock</code> expires entries without sleeping</td></tr>
+        <tr><td>Failures</td><td>Clock panics propagate and leave entries and recency unchanged</td></tr>
+        <tr><td>Wiring errors</td><td>Invalid policies fail with <code>ErrInvalidPolicy</code> before any cache exists</td></tr>
+        <tr><td>Zero dependencies</td><td>Standard library only; no global state, no other brick imported</td></tr>
+      </table>
+    </div>
+    <p><a href="docs/cache/">Read the guide →</a></p>
   </section>
 
   <section class="section">
