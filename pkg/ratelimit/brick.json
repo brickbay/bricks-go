@@ -1,0 +1,32 @@
+{
+  "name": "ratelimit",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/ratelimit",
+  "spec": "1.x",
+  "when_to_use": "Apps that need a small token bucket rate limiter: validated policy with zero-value defaults, a bucket that starts full and refills in batches of limit tokens per interval capped at burst, a non-blocking allow check, a context-aware wait with an injectable wait callback, an injectable clock for deterministic refills, and concurrency-safe state without a framework or global state.",
+  "failure_modes": [
+    "an invalid policy returns an error wrapping ErrInvalidPolicy that names the field and rule before any clock or wait call; fields are checked in order limit, interval, burst",
+    "a zero Policy is valid: limit 1, interval 1 second, burst equal to the effective limit, a nil Clock uses the system clock, and a nil Wait uses a context-aware timer",
+    "New returns a limiter with a full bucket at the effective burst and no refill anchor set, without calling the clock or wait callback",
+    "Allow consults the clock once, refills from the elapsed time, and consumes one token and returns true when available, or returns false without consuming",
+    "refill anchors on the first call, ignores zero or negative elapsed time without moving the anchor backward, discards elapsed time while the bucket is full, carries fractional progress across intervals, caps tokens at burst, and resets progress to 0 when the bucket reaches burst",
+    "Wait returns the context cancellation error without consulting the clock, consuming a token, or calling wait when ctx is already canceled, and panics naming ctx when ctx is nil",
+    "Wait consumes an available token without calling wait, or calls wait once per loop iteration with the positive delay to the next refill batch",
+    "Wait returns a non-nil wait result unchanged and consumes no token, and returns the context error without consuming a token when ctx is observed canceled after wait returns",
+    "Wait releases the lock while wait runs, so wait may call Allow or Wait on the same limiter",
+    "a panic raised by the clock or wait propagates to the caller unrecovered",
+    "Allow and Wait are safe for concurrent calls when the clock and wait callbacks are safe; concurrent Wait calls may invoke wait concurrently"
+  ]
+}

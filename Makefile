@@ -13,6 +13,7 @@ build:
 	$(GO) build -o bin/log ./examples/log
 	$(GO) build -o bin/retry ./examples/retry
 	$(GO) build -o bin/circuit ./examples/circuit
+	$(GO) build -o bin/ratelimit ./examples/ratelimit
 
 test:
 	$(GO) test -race ./...

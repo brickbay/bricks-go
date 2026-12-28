@@ -1,0 +1,300 @@
+module ratelimit.ratelimit
+
+# Accepted contract for the ratelimit brick: one limiter seam that admits a
+# call when a token is available, rejects it otherwise, and waits through an
+# injectable callback until a token is available when asked. It provides a
+# validated policy with zero-value meanings, a token bucket that refills in
+# whole batches of limit tokens per interval, an injectable clock, and
+# concurrency-safe state guarded by one lock.
+#
+# External concepts, represented as opaque handles here: Context is the
+# caller's cancellation token; Time is an instant supplied by a clock;
+# Duration is a span of time; Fault is a failure value returned by a wait. The
+# default clock is a concurrency-safe system clock. The limiter assumes the
+# clock is non-decreasing; a clock that moves backward is treated as zero
+# elapsed time and does not move the refill anchor backward.
+#
+# Out of scope by decision, not by omission: retries, circuit breaking,
+# distributed or cross-process limits, weighted or variable-cost calls,
+# per-key limits, priority queueing, fair scheduling, metrics or logging
+# hooks, persistent state, and importing another brick. An app that reads
+# ratelimit settings from cfg or cli parses them itself and passes a Policy
+# value in.
+
+type Context = Text
+
+type Time = Text
+
+type Duration = Text
+
+type Fault = Text
+
+type Clock = {
+  now: () -> Time
+}
+
+type Wait = (Context, Duration) -> ?Fault
+
+type Policy = {
+  limit: Integer,
+  interval: Duration,
+  burst: Integer,
+  clock: ?Clock,
+  wait: ?Wait
+}
+
+type PolicyFault = {
+  field: Text,
+  message: Text
+}
+
+type Limiter = {
+  policy: Policy
+}
+
+feature Configuration
+  input: Policy
+  output: ?PolicyFault
+
+  architecture policy-validation
+    +-------------------+   checked in    +---------------------+
+    | Policy value      |---------------->| Accepted policy     |
+    | caller-supplied   |  field order    | defaults applied    |
+    +-------------------+                 +---------------------+
+             |
+             | rejected field
+             v
+    +-------------------+
+    | PolicyFault       |
+    | field + message   |
+    +-------------------+
+
+  relationships none: a policy is an immutable value validated before a
+  limiter exists; it owns no entities.
+
+  operation validate(policy: Policy) -> ?PolicyFault
+    MUST accept a zero Policy and read zero fields as: limit 1 token per
+    interval, interval 1 second, burst equal to the effective limit, clock
+    the system clock, and wait a context-aware timer.
+    MUST check fields in this order and report the first rejected field:
+    limit, interval, burst.
+    MUST reject limit below 0 as field "limit".
+    MUST reject interval below 0 as field "interval".
+    MUST reject burst below 0 as field "burst".
+    MUST NOT inspect clock or wait, so absent callbacks are never invalid.
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned PolicyFault.
+
+  algorithm effective_policy
+    1. limit is limit when positive, otherwise 1
+    2. interval is interval when positive, otherwise 1 second
+    3. burst is burst when positive, otherwise the effective limit
+    4. clock is the policy clock, defaulting to a concurrency-safe system clock
+    5. wait is the policy wait, defaulting to default_wait
+
+  example zero-policy
+    policy: zero value
+    => validate reports no fault; limit is 1, interval is 1 second, burst is
+       1, the clock is the system clock, and the wait is the default timer
+
+  example invalid-field-order
+    policy: limit -1, interval -1ns, burst -1
+    => validate reports field "limit" only, as the first rejected field in
+       declaration order
+
+feature Limiter
+  input: Policy
+  output: { limiter: Limiter, fault: ?PolicyFault }
+
+  architecture token-bucket
+    +-------------------+  one token   +-------------------+
+    | Admission check   |------------->| Token bucket      |
+    | Allow or Wait     |  consumed    | tokens 0..burst   |
+    +---------+---------+              +---------+---------+
+              |                                |
+              | no token                       | interval elapsed
+              v                                v
+    +-------------------+              +-------------------+
+    | Wait for refill   |<-------------| Add limit tokens  |
+    | injectable Wait   |  next delay  | capped at burst   |
+    +-------------------+              +-------------------+
+
+  relationships limiter-model
+    +---------+  has-a 1          +--------+
+    | Limiter |------------------>| Policy |
+    +---------+  fixed at new     +--------+
+    |         |  has-a 1          +-------+
+    |         +------------------>| Clock |
+    |         |  default when     +-------+
+    |         |  absent
+    |         |  has-a 1          +------+
+    |         +------------------>| Wait |
+    +---------+  default when     +------+
+               absent
+
+  operation new(policy: Policy) -> (Limiter, ?PolicyFault)
+    MUST validate policy using validate before constructing a limiter.
+    MUST return no limiter and the PolicyFault when policy is rejected.
+    MUST return a limiter with the effective policy, a bucket starting full
+    at the effective burst, accumulated progress 0, and no refill anchor set,
+    when policy is accepted.
+    MUST NOT call the clock or the wait callback before returning a limiter.
+    MUST keep all mutable state inside one limiter: limiters constructed from
+    one Policy value share no state.
+
+  algorithm refill(limiter: Limiter, now: Time)
+    precondition: limiter state is locked.
+    1. when the refill anchor is not set, set the anchor to now and return
+       with the bucket and progress unchanged
+    2. elapsed = now - anchor; when elapsed is zero or negative, return
+       without moving the anchor and without changing the bucket or progress
+    3. set the anchor to now; when the bucket is full at burst, reset
+       accumulated progress to 0 and return without adding tokens
+    4. split elapsed into whole intervals and a remainder; add the remainder
+       to accumulated progress, carrying one whole interval when progress
+       reaches one interval; progress stays in [0, interval)
+    5. when no whole interval accumulated, return
+    6. add limit tokens per whole interval to the bucket, capping at burst;
+       when the bucket reaches burst, reset accumulated progress to 0
+    MUST NOT call the clock or the wait callback.
+    MUST saturate at burst without overflowing for any elapsed time.
+
+  operation allow(limiter: Limiter) -> Boolean
+    MUST under one lock consult the clock exactly once, refill with that
+    time, consume one token and return true when at least one token is
+    available, or consume nothing and return false otherwise.
+    MUST be safe for concurrent calls.
+    MUST NOT call wait.
+    MUST NOT recover from a panic raised by the clock: the panic propagates
+    to the caller.
+
+  operation wait(limiter: Limiter, ctx: Context) -> ?Fault
+    precondition: ctx is present; an absent ctx is a caller wiring error.
+    MUST panic with a message naming ctx before any clock call, token change,
+    or wait call when ctx is absent.
+    MUST return the context's cancellation error without consulting the
+    clock, consuming a token, or calling wait when ctx is already canceled
+    before the first admission check.
+    MUST under one lock consult the clock exactly once per admission check,
+    refill with that time, and consume one token when available.
+    MUST, when no token is available, compute the delay to the next refill
+    batch as interval minus accumulated progress, return the context's
+    cancellation error without calling wait when ctx is canceled before the
+    wait call, and otherwise call wait exactly once with ctx and that delay.
+    MUST compute a delay that is positive and at most one interval.
+    MUST release the lock while wait runs, so wait may call allow or wait on
+    the same limiter; the lock MUST be held only around refill, token
+    consumption, and progress reads.
+    MUST return the wait callback's fault unchanged and consume no token when
+    wait returns a non-nil fault.
+    MUST re-check the context and then the bucket after wait returns no
+    fault, repeating admission checks until a token is consumed, the context
+    is observed canceled, or wait returns a non-nil fault.
+    MUST return the context's cancellation error and consume no token when
+    ctx is observed canceled after wait returns no fault.
+    MAY consume a token when cancellation races with an admission check that
+    observes an available token.
+    MUST NOT recover from a panic raised by the clock or wait: the panic
+    propagates to the caller.
+    MUST be safe for concurrent calls when the clock and wait callbacks are
+    safe; concurrent wait calls may invoke wait concurrently.
+
+  operation default_wait(ctx: Context, delay: Duration) -> ?Fault
+    MUST return immediately without waiting when delay is not positive.
+    MUST return no fault once delay has elapsed while ctx remains active.
+    MUST return the context's cancellation error and stop waiting as soon as
+    ctx is canceled before delay elapses.
+    MUST NOT leave a timer running after returning.
+
+  decision admit-or-reject
+    if a token is available after refill
+      then consume one token and admit the call
+    else reject the non-blocking call with false
+
+  decision wait-loop
+    if ctx is already canceled
+      then return the context error without calling the clock or wait
+    else if a token is available after refill
+      then consume it and return no fault
+    else if ctx is canceled before wait
+      then return the context error without calling wait
+    else if wait returns a non-nil fault
+      then return that fault without consuming a token
+    else if ctx is observed canceled after wait returns
+      then return the context error without consuming a token
+    else repeat from the admission check
+
+  sequence allow-refill-wait
+    +---------+                 +---------+                 +------+
+    | Caller  |                 | Limiter |                 | Wait |
+    +----+----+                 +----+----+                 +--+---+
+         |                           |                         |
+         | allow()                   |                         |
+         |-------------------------->|                         |
+         |                           | refill and consume      |
+         |<--------------------------|                         |
+         | true                      |                         |
+         |                           |                         |
+         | allow()                   |                         |
+         |-------------------------->|                         |
+         |                           | no token                |
+         |<--------------------------|                         |
+         | false                     |                         |
+         |                           |                         |
+         | wait(ctx)                 |                         |
+         |-------------------------->|                         |
+         |                           | refill; no token; delay |
+         |                           |------------------------>|
+         |                           | no fault; clock advance |
+         |                           |<------------------------|
+         |                           | refill and consume      |
+         |<--------------------------|                         |
+         | no fault                  |                         |
+
+  example zero-policy-admits-once
+    policy: zero value; clock at t0
+    => allow at t0 consumes the single full token and returns true; allow at
+       t0 returns false; after advancing 1 second allow returns true again
+
+  example burst-refill-batches
+    policy: limit 2, interval 1s, burst 3; clock at t0
+    => allow returns true three times at t0 and then false; at t0+0.5s allow
+       returns false and wait computes a 0.5s delay; at t0+1s refill adds 2
+       tokens so allow returns true twice and then false
+
+  example burst-smaller-than-limit
+    policy: limit 5, interval 1s, burst 2; clock at t0
+    => allow returns true twice at t0 and then false; at t0+1s the 5-token
+       batch is capped at burst 2, so allow returns true twice and then false
+
+  example saturation-discards-progress
+    policy: limit 1, interval 1s, burst 2; clock at t0
+    => two allows at t0 consume the full bucket; advancing to t0+10s refills
+       to burst 2 and resets progress to 0; two allows at t0+10s leave the
+       bucket empty, and wait at t0+10.5s computes a 0.5s delay
+
+  example wait-sleeps-until-refill
+    policy: limit 1, interval 10s, burst 1; clock at t0
+    => allow at t0 returns true; wait calls wait(ctx, 10s); when wait advances
+       the clock by 10s and returns no fault, wait refills, consumes one
+       token, and returns no fault
+
+  example wait-canceled-before-start
+    ctx: already canceled; bucket full
+    => wait returns the cancellation error, consumes no token, and neither
+       the clock nor wait is called; a later allow returns true
+
+  example wait-canceled-during-wait
+    bucket empty; wait returns the cancellation error
+    => wait returns that error without consuming a token; after the clock
+       advances one interval a later allow returns true
+
+  example wait-canceled-after-wait
+    bucket empty; wait advances the clock by one interval, then ctx becomes
+    canceled, and wait returns no fault
+    => wait returns the cancellation error without consuming the refilled
+       token, which a later allow consumes
+
+  example wait-fault-unchanged
+    bucket empty; wait returns a custom fault
+    => wait returns that fault unchanged without consuming a token

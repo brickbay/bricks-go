@@ -38,6 +38,7 @@
       <a href="../log/">Using the log brick</a>
       <a href="../retry/">Using the retry brick</a>
       <a href="../circuit/">Using the circuit brick</a>
+      <a href="../ratelimit/">Using the ratelimit brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -79,6 +80,7 @@
         <tr><td><code>pkg/log/encode_test.go</code></td><td>text and JSON record shapes, quoting and escaping, every value kind, empty keys, repeated keys, multiline values</td></tr>
         <tr><td><code>pkg/retry/retry_test.go</code></td><td>policy validation and field order, exponential growth and capping, saturation and truncation, jitter bounds and clamping, retryable stops, exhaustion wrapping, cancellation, wait interruption, default callbacks, panic propagation, concurrent calls</td></tr>
         <tr><td><code>pkg/circuit/circuit_test.go</code></td><td>policy validation and field order, zero-value defaults, state transitions, cooldown boundaries, single-probe half-open behavior, clock call counts, closed-outcome ignoring, panic propagation and probe release, reentrant calls, concurrent state and do calls</td></tr>
+        <tr><td><code>pkg/ratelimit/ratelimit_test.go</code></td><td>policy validation and field order, zero-value defaults, burst refill batches, saturation and progress reset, backward clock handling, Allow and Wait behavior, cancellation before, during, and after waits, wait errors and loops, callback reentry, panic propagation, concurrent calls</td></tr>
         <tr><td><code>site/site_test.go</code></td><td>internal links resolve, anchors resolve, stylesheet exists, every code block has a language label, copy button, and <code>pre</code> body</td></tr>
       </table>
     </div>
@@ -112,6 +114,8 @@
       each changed requirement in <code>pkg/retry/retry_test.go</code>.</li>
       <li>When changing the circuit brick, update <code>ascii/circuit/circuit.ascii</code> first and
       cover each changed requirement in <code>pkg/circuit/circuit_test.go</code>.</li>
+      <li>When changing the ratelimit brick, update <code>ascii/ratelimit/ratelimit.ascii</code>
+      first and cover each changed requirement in <code>pkg/ratelimit/ratelimit_test.go</code>.</li>
       <li>When changing docs pages, keep the <code>site/site_test.go</code> checks green: relative
       links, in-page anchors, stylesheet links, and code block markup.</li>
       <li>Run <code>make check</code> before opening a pull request.</li>
