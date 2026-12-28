@@ -1,0 +1,349 @@
+module app.lifecycle
+
+use cli.subcommands as sub
+
+# Accepted contract for the app brick: one seam that turns a program into a
+# supervised process. It provides signal-driven context cancellation, a run
+# group for concurrent tasks, a supervisor with start/run/drain phases and a
+# shutdown deadline, and a status surface for observing the lifecycle. It does
+# not import the cli brick; wiring both together stays at the app level
+# (cli.Main keeps its own signal context, so the two must not both own
+# signals; see CompositionWithCli below).
+#
+# External concepts, represented as opaque handles here: Context is the
+# caller's cancellation token (values and cancellation, no data), Timer is a
+# one-shot deadline handle whose done observation becomes true once the
+# duration elapses (a channel close in Go, where the Boolean is a receive
+# readiness rather than a field).
+#
+# Hooks are startup hooks: they run once, in definition order, before any
+# component is spawned. Stop phases are the only drain-time work besides
+# waiting for components.
+#
+# Out of scope by decision, not by omission: child process supervision,
+# worker pools with restart semantics, health checks or readiness probes,
+# logging, and OS signal number passthrough (SIGINT and SIGTERM are handled
+# uniformly; a second signal is deliberately NOT special-cased).
+
+type Context = Text
+
+type Duration = Text
+
+type Timer = { done: () -> Boolean }
+
+type TaskName = Text
+
+type Task = {
+  name: TaskName,
+  run: (Context) -> ?AppError
+}
+
+type Component = {
+  name: TaskName,
+  start: ?(Context) -> ?AppError,
+  run: (Context) -> ?AppError,
+  stop: ?(Context) -> ?AppError
+}
+
+type Hook = (Context) -> ?AppError
+
+type Clock = {
+  timer: (Duration) -> Timer
+}
+
+type Stoppable = {
+  stop: () -> None
+}
+
+enum ErrorKind
+  Wiring
+  Component
+  ShutdownTimeout
+
+type AppError = {
+  kind: ErrorKind,
+  task: ?TaskName,
+  message: Text
+}
+
+enum State
+  Idle
+  Starting
+  Running
+  Draining
+  Done
+
+type Status = {
+  state: State,
+  done: Boolean,
+  result: ?AppError
+}
+
+type Group = {
+  parent: Context,
+  tasks: [Task]
+}
+
+type Request = {
+  components: [Component],
+  hooks: ?[Hook],
+  clock: Clock,
+  timeout: Duration
+}
+
+type Supervisor = {
+  request: Request,
+  state: State,
+  done: Boolean,
+  result: ?AppError
+}
+
+feature SignalContext
+  input: { parent: Context }
+  output: Context
+
+  architecture signal-cancellation
+    +--------------+   signal    +-------------------+   cancels   +-------------------+
+    | OS signals   |------------>|  Stoppable        |------------>|   Child context   |
+    | SIGINT/TERM  |             |  signal context   |             |  handed to tasks  |
+    +--------------+             +-------------------+             +-------------------+
+
+  relationships none: a signal context adds cancellation behavior to an
+  existing context and owns no entities.
+
+  operation signal_context(parent: Context) -> (Context, Stoppable)
+    MUST install cancellation of the child context on a first SIGINT or
+    SIGTERM received from the operating system.
+    MUST leave other signals, including a second SIGINT or SIGTERM, without
+    special handling: no forced exit, no extra cancellation.
+    MUST make stop cancel the child context and remove the signal
+    registration; stop MUST be safe to call more than once and MUST NOT
+    affect the parent context.
+    MUST return a child already canceled when the parent is already canceled.
+    SHOULD propagate values from the parent context unchanged.
+
+  example signal-child
+    parent: canceled context
+    => returned child is already canceled
+
+feature RunGroup
+  input: { parent: Context }
+  output: { result: ?AppError, done: Boolean }
+
+  architecture group-lifecycle
+    +-------------------+  Go     +-------------------+  runs   +-----------+
+    | Caller            |-------->| Group             |-------->| Task      |
+    | spawns and waits  |         | cancel + collect  |         | goroutine |
+    +-------------------+         +---------+---------+         +-----------+
+                                            |
+                              any task error | cancel group context
+                                            v
+                                  +-------------------+
+                                  | Remaining tasks   |
+                                  | observe canceled  |
+                                  +---------+---------+
+                                            |
+                                  all returned | Wait unblocks
+                                            v
+
+  relationships group-model
+    +-------+  composition 1..*   +------+
+    | Group |--------------------->| Task |
+    +-------+  spawned goroutines +------+
+
+  operation go(group: Group, task: Task) -> None
+    MUST spawn the task on its own goroutine with a child of the group
+    context as its argument.
+    MUST accept the spawn only while Wait has not yet been called; a Go
+    during the drain phase is an app wiring error that panics naming the
+    task.
+    MUST NOT panic for concurrent Go calls from different goroutines.
+
+  operation wait(group: Group) -> ?AppError
+    MUST block until every spawned task has returned.
+    MUST, when a task returns an error, cancel the group context and return
+    the first error that arrived, measured by arrival, not by task order.
+    MUST, when the group context is canceled from outside, wait for all
+    tasks to return and report no error: outside cancellation is expected,
+    not a task failure.
+    MUST, when a task returns a cancellation after the group context was
+    canceled from outside, still report no error.
+    MUST NOT wait forever for a task that ignores its context: blocking
+    until all tasks return is a stated obligation on the caller, and Wait
+    staying blocked past any deadline is the caller's responsibility.
+
+  example group-error-cancels-siblings
+    tasks: [slow, fast]
+    => fast returns an error, slow observes cancellation, Wait returns fast's error
+
+feature Supervisor
+  input: Request
+  output: Status
+
+  architecture supervision
+    +-------------+  Start   +-----------------+  spawns   +-----------------+
+    | App main    |--------->| Supervisor      |---------->| Component start |
+    | blocks here |          | phases with     |           | then run        |
+    +-------------+          | shutdown budget |           +-----------------+
+                             +--------+--------+
+                                      |
+                    task error or     |
+                    stop.shutdown()   |
+                                      v
+                             +-----------------+
+                             | Drain phase     |
+                             | cancel context, |
+                             | wait group,     |
+                             | hooks, stops in |
+                             | reverse order   |
+                             +-----------------+
+
+  relationships supervisor-model
+    +------------+  has-a 1        +-------+
+    | Supervisor |---------------->| Group |
+    +------------+  one per start  +-------+
+
+    +------------+  composition 0..*  +-----------+
+    | Supervisor |------------------->| Component |
+    +------------+  defined up front +-----------+
+
+  operation start(supervisor: Supervisor, ctx: Context, req: Request) -> ?AppError
+    MUST validate the request before anything runs: every component has a
+    non-empty unique name, a non-nil run phase, and timeout is positive, and
+    the clock is non-nil; a violation is an app wiring error returned
+    without side effects.
+    MUST reject a second call on the same supervisor value with an app
+    wiring error instead of running again.
+    MUST, when shutdown has not already been requested by Stop, transition
+    the state to Starting, run every hook in definition order with a child
+    of the run context, and abort on the first hook error, returning it
+    with kind Component, "hook <position>" as the task, and no stop phases
+    run because no component started.
+    MUST spawn every component with Go, running its start phase and then its
+    run phase on the spawned goroutine when start is declared, and only the
+    run phase otherwise.
+    MUST treat a start-phase error like a task error: cancel the group
+    context and let the drain phase proceed.
+    MUST transition the state to Running once every component has completed
+    its start phase.
+    MUST transition the state to Draining and return an AppError with kind
+    Component when a task fails while the state is Starting or Running.
+    MUST treat cancellation of the ctx passed to Start the same as a Stop
+    request: transition the state to Draining and treat the run outcome as
+    no error.
+    MUST return only after the drain phase below completes, and MUST then
+    transition the state to Done.
+    SHOULD report the returned AppError once, not twice for the same
+    underlying failure.
+
+  algorithm drain
+    1. cancel the supervisor run context
+    2. wait for the run group until every task has returned
+    3. run every component stop phase, in reverse component order, each
+       with a fresh child of the background context, so shutdown work is not
+       blocked by the canceled run context
+    4. the whole drain MUST complete within the request timeout measured on
+       the request clock; when the budget expires before the group wait
+       finishes, return kind ShutdownTimeout with the names of the tasks
+       that had not returned
+    5. when the budget expires during the stop phases, return kind
+       ShutdownTimeout naming the phase and the component position that had
+       not finished
+
+  decision drain-timeout
+    if the group wait and every stop phase finish inside the budget
+    then the drain reports no timeout error
+    else if the group wait exceeds the budget
+      then report kind ShutdownTimeout naming the tasks that had not returned
+    else report kind ShutdownTimeout naming the phase that exceeded and the
+      position that had not finished
+
+  operation stop(supervisor: Supervisor) -> None
+    MUST, from any other goroutine, request a graceful shutdown; the run
+    outcome then becomes no error and Start returns once the drain is over.
+    MUST be usable as the Stoppable handle of a signal context: sending
+    SIGINT or SIGTERM during Start drains through the same path as an
+    explicit Stop.
+    MUST record a Stop that arrives before Start and let the first Start
+    return immediately without running hooks or components.
+    SHOULD return immediately, leaving the drain itself to the Start
+    goroutine.
+
+  operation status(supervisor: Supervisor) -> Status
+    MUST be safe to call from any goroutine at any time.
+    MUST report the current state, whether Start has returned, and the
+    result AppError when one applies.
+
+  sequence graceful-shutdown
+    +------------+         +--------------+         +-----------+
+    | App main   |         | Supervisor   |         | Component |
+    +-----+------+         +------+-------+         +-----+-----+
+          |                       |                       |
+          | Start                 |                       |
+          |---------------------->|                       |
+          |                       | start then run        |
+          |                       |---------------------->|
+          |                       |                       | runs until signal
+          |                       | SIGINT received       |
+          |                       | drain                 |
+          |                       |---------------------->|
+          |                       |                       | stop done
+          |                       |<----------------------|
+          | AppError or none      |                       |
+          |<----------------------|                       |
+          |                       |                       |
+
+  example components-stop-in-reverse
+    components: [a, b, c]
+    => stop order is c, b, a
+
+  example first-task-error-wins
+    tasks: [slow, fast]
+    => the task returning first, fast, provides the returned error
+
+  example timeout-names-hung-tasks
+    components: [a, hung]
+    timeout: 200ms, hung ignores its context
+    => drain returns kind ShutdownTimeout naming "hung" and the stop phases
+       of both components still ran
+
+  example stop-before-start
+    Stop called before Start
+    => the first Start returns immediately without running hooks or components
+
+feature CompositionWithCli
+  input: { argv: [Text], app: sub.AppTree }
+  output: { exit_code: Integer }
+
+  architecture composition-boundary
+    +----------------+  argv    +--------------+  exit code   +-----------+
+    | App main       |--------->| cli.Execute  |------------->| Process   |
+    | wires both     |          | owns signals |              | exit      |
+    | bricks by hand |          +--------------+              +-----------+
+    +--------+-------+
+             |
+             | run context from cli, not from app
+             v
+    +-------------------+
+    | Supervisor        |
+    | inside cli Run    |
+    | handler           |
+    +-------------------+
+
+  relationships none: composition happens at the app level by passing values;
+  neither brick imports the other and neither owns the other's lifecycle.
+
+  # The cli brick owns the signal context in cli.Main. An app that uses both
+  # bricks wires them by hand at the app level: call cli App.Execute with a
+  # context from SignalContext instead of calling cli.Main, so exactly one
+  # owner of OS signals remains.
+
+  operation compose(app: sub.AppTree, sup: Supervisor) -> Integer
+    MUST ensure exactly one owner of SIGINT and SIGTERM in a single process:
+    either cli.Main's context or the supervisor's signal context, never both
+    registered at once.
+    MUST leave the wiring to the app: neither brick imports the other.
+
+  example single-signal-owner
+    app uses cli.Main and a supervisor signal context
+    => violates compose; wire cli.Execute with the supervisor instead

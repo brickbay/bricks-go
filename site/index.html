@@ -129,6 +129,12 @@
         <span>Layer defaults, files, env, and flags with provenance and typed access.</span>
         <span class="arrow">→</span>
       </a>
+      <a class="card" href="docs/app/">
+        <span class="icon-tile tile-green" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span>
+        <b>Using the app brick</b>
+        <span>Signals, run groups, supervised components, and bounded shutdown.</span>
+        <span class="arrow">→</span>
+      </a>
     </div>
   </section>
 
@@ -206,6 +212,25 @@
       </table>
     </div>
     <p><a href="docs/cfg/">Read the guide →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>The app brick</h2>
+    <p><code>app</code> gives a Go program a lifecycle: signal-driven cancellation, a run group
+    with first-error reporting, supervised components with start, run, and stop phases, startup
+    hooks, and a drain phase bounded by an injectable clock.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>what you get</th></tr>
+        <tr><td>Signals</td><td><code>SignalContext</code> cancels on the first SIGINT or SIGTERM, with a safe <code>Stop</code></td></tr>
+        <tr><td>Run group</td><td><code>Group.Go</code> and <code>Wait</code>; a task error cancels siblings and wins by arrival</td></tr>
+        <tr><td>Supervisor</td><td>Hooks in order, components with start/run/stop, stop phases in reverse</td></tr>
+        <tr><td>Drain budget</td><td><code>Request.Timeout</code> on an injectable <code>Clock</code>; hung tasks are named</td></tr>
+        <tr><td>State</td><td><code>Status()</code> reports Idle, Starting, Running, Draining, Done from any goroutine</td></tr>
+        <tr><td>Zero dependencies</td><td>Standard library only; wiring with <code>cli</code> keeps one signal owner</td></tr>
+      </table>
+    </div>
+    <p><a href="docs/app/">Read the guide →</a></p>
   </section>
 
   <section class="section">

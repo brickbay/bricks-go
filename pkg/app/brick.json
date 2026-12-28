@@ -1,0 +1,28 @@
+{
+  "name": "app",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/app",
+  "spec": "1.x",
+  "when_to_use": "Programs that need signal-driven cancellation, concurrent tasks under one context with first-error reporting, supervised components with start, run, and stop phases, and a bounded graceful shutdown with observable lifecycle state, without a supervision framework.",
+  "failure_modes": [
+    "invalid requests (empty or duplicate component name, missing run phase, non-positive timeout, nil clock) return an *AppError with kind ErrWiring before any side effect",
+    "a second Start on the same supervisor value returns an *AppError with kind ErrWiring",
+    "a Group.Go after Wait has been called panics naming the task",
+    "hook, start, run, or stop phase failures return an *AppError with kind ErrComponent naming the hook position, component, or task",
+    "when the drain budget expires waiting for tasks, Start returns an *AppError with kind ErrShutdownTimeout naming the tasks still running, and the remaining stop phases still run",
+    "when the drain budget expires during a stop phase, Start returns an *AppError with kind ErrShutdownTimeout naming the phase and component position, later stop phases still run, and the interrupted stop keeps its own context",
+    "a stop call before Start is recorded and makes the first Start return immediately without running hooks or components"
+  ]
+}

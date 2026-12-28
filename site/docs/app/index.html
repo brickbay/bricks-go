@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the app brick · bricks-go docs</title>
+<meta name="description" content="Use the app brick for signal-driven cancellation, a run group with first-error reporting, supervised components with start, run, and stop phases, and a bounded graceful shutdown.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
+      <a class="active" href="./">Using the app brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / app</div>
+    <h1>Using the app brick</h1>
+    <p class="lead">Give a Go program a lifecycle: signals canceled on demand, concurrent tasks
+    under one context, supervised components with start, run, and stop phases, and a drain phase
+    bounded by a timeout.</p>
+
+    <p><code>app</code> is a process lifecycle seam with no dependencies beyond the standard
+    library. It never imports <code>cli</code>: both bricks would want to own
+    <code>SIGINT</code> and <code>SIGTERM</code>, so the app wires them together and keeps
+    exactly one signal owner.</p>
+
+    <h2 id="when-to-use-it">When to reach for the app brick</h2>
+    <ul>
+      <li>The program should shut down cleanly on <code>SIGINT</code> or <code>SIGTERM</code>.</li>
+      <li>Several tasks should run concurrently and stop together when one fails.</li>
+      <li>Resources open in a deterministic order and must close in reverse order.</li>
+      <li>Shutdown work must finish inside a documented budget, and a hung task must be named
+      rather than silently blocking exit.</li>
+      <li>You want observable lifecycle state (<code>Idle</code>, <code>Starting</code>,
+      <code>Running</code>, <code>Draining</code>, <code>Done</code>) without a supervision
+      framework.</li>
+    </ul>
+
+    <h2 id="signal-context">Cancel on SIGINT or SIGTERM</h2>
+    <p><code>app.SignalContext</code> wraps <code>signal.NotifyContext</code>: the first
+    <code>SIGINT</code> or <code>SIGTERM</code> cancels the child context, other signals
+    including a second interrupt are left alone, and values from the parent are propagated. The
+    returned handle is a <code>Stoppable</code>; <code>Stop</code> cancels the child and removes
+    the registration and is safe to call more than once.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>ctx, stop := app.SignalContext(context.Background())
+defer stop.Stop()
+
+// ctx is canceled on the first SIGINT or SIGTERM</pre></div>
+
+    <h2 id="run-group">Run tasks as a group</h2>
+    <p><code>app.NewGroup</code> runs tasks on their own goroutines under a child of the parent
+    context. A task error cancels the group context and <code>Wait</code> returns the first
+    error that arrived, regardless of task order. Cancellation from the parent is expected, not
+    a failure: <code>Wait</code> still waits for every task and reports no error, even when tasks
+    return <code>ctx.Err()</code> afterward.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>g := app.NewGroup(ctx)
+for _, t := range tasks {
+	g.Go(app.Task{Name: t.Name, Run: t.Run})
+}
+if err := g.Wait(); err != nil {
+	var ae *app.AppError
+	if errors.As(err, &amp;ae) &amp;&amp; ae.Kind == app.ErrComponent {
+		// ae.Task names the task that failed first
+	}
+}</pre></div>
+    <ul>
+      <li><code>Go</code> after <code>Wait</code> has been called is an app wiring error and panics
+      naming the task.</li>
+      <li>Concurrent <code>Go</code> calls from different goroutines are safe.</li>
+      <li><code>Wait</code> blocks until every task returns; a task that ignores its context keeps
+      it blocked. The supervisor bounds that wait with the drain timeout.</li>
+    </ul>
+
+    <h2 id="supervisor">Supervise components</h2>
+    <p><code>app.NewSupervisor</code> returns a supervisor with one <code>Start</code> call per
+    value. <code>Start</code> blocks until the drain phase completes and returns nil or an
+    <code>*app.AppError</code>. Shutdown starts when a task fails, from <code>Stop()</code> on
+    any goroutine, or when the context passed to <code>Start</code> is canceled.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>sup := app.NewSupervisor()
+err := sup.Start(ctx, app.Request{
+	Hooks: []app.Hook{
+		func(ctx context.Context) error { return openStore(ctx) },
+	},
+	Components: []app.Component{{
+		Name:  "server",
+		Start: func(ctx context.Context) error { return listen(ctx) },
+		Run:   func(ctx context.Context) error { return serve(ctx) },
+		Stop:  func(ctx context.Context) error { return flush(ctx) },
+	}},
+	Timeout: 10 * time.Second,
+	Clock:   app.SystemClock{},
+})</pre></div>
+
+    <div class="table-wrap">
+      <table>
+        <tr><th>Phase</th><th>Runs</th><th>Optional</th><th>Context</th></tr>
+        <tr><td><code>Hook</code></td><td>Once, in definition order, before any component</td><td>✓</td><td>Child of the run context</td></tr>
+        <tr><td><code>Start</code></td><td>Once, on the component goroutine</td><td>✓</td><td>Child of the run context</td></tr>
+        <tr><td><code>Run</code></td><td>Until error, cancellation, or return</td><td>✗</td><td>Child of the run context, canceled at drain</td></tr>
+        <tr><td><code>Stop</code></td><td>Once, in reverse component order</td><td>✓</td><td>Fresh child of <code>context.Background()</code></td></tr>
+      </table>
+    </div>
+
+    <p>Stop phases receive a live context precisely so the canceled run context cannot block
+    shutdown work. The state becomes <code>Running</code> before any component's <code>Run</code>
+    phase begins, and <code>Status()</code> is safe to call from any goroutine at any time.</p>
+
+    <h2 id="errors">Errors and the drain budget</h2>
+    <p>Validation runs before any side effect: an empty or duplicate component name, a missing
+    <code>Run</code> phase, a non-positive <code>Timeout</code>, or a nil <code>Clock</code>
+    returns kind <code>ErrWiring</code>. A second <code>Start</code> is also
+    <code>ErrWiring</code>. Hook, start, run, and stop failures return kind
+    <code>ErrComponent</code> naming the hook position, component, or task.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Kind</th><th>When</th><th>Named in the error</th></tr>
+        <tr><td><code>ErrWiring</code></td><td>Invalid request or second <code>Start</code></td><td>Reason</td></tr>
+        <tr><td><code>ErrComponent</code></td><td>Hook, start, run, or stop phase failed</td><td><code>hook N</code>, component, or task</td></tr>
+        <tr><td><code>ErrShutdownTimeout</code></td><td>Drain budget expired</td><td>Hung tasks or <code>stop phase N</code></td></tr>
+      </table>
+    </div>
+    <p>When the budget expires while waiting for tasks, the error names the tasks still running
+    and the remaining stop phases still run. When it expires during a stop phase, the error names
+    the phase and component position, later stop phases still run, and the interrupted stop keeps
+    its own context. A task error wins over a stop-phase error; a timeout wins over stop-phase
+    errors.</p>
+    <p><code>Stop()</code> before <code>Start</code> is recorded: the first <code>Start</code>
+    returns immediately without running hooks or components. <code>Request.Clock</code> supplies
+    the drain timer; pass <code>app.SystemClock{}</code> in production and a controlled clock in
+    tests to make the budget deterministic.</p>
+
+    <h2 id="composition">Compose with the cli brick</h2>
+    <p>Exactly one owner of <code>SIGINT</code> and <code>SIGTERM</code> may exist in a process.
+    <code>cli.Main</code> installs its own signal context, so an app that uses both bricks calls
+    <code>cli.App.Execute</code> with a context from <code>app.SignalContext</code> instead:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>sup := app.NewSupervisor()
+ctx, stop := app.SignalContext(context.Background())
+defer stop.Stop()
+
+cliApp := cli.App{
+	Name: "serve",
+	Run: func(ctx context.Context, a cli.Args) error {
+		err := sup.Start(ctx, request)
+		sup.Stop() // in case the handler returned first
+		return err
+	},
+}
+os.Exit(cliApp.Execute(ctx, os.Args[1:]))</pre></div>
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/app/main.go"><code>examples/app</code></a>.</p>
+
+    <h2 id="contract">Contract and source</h2>
+    <p>The accepted behavior is in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/app/lifecycle.ascii"><code>ascii/app/lifecycle.ascii</code></a>.
+    Package docs and failure modes live in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/app/README.md"><code>pkg/app/README.md</code></a>
+    and <code>pkg/app/brick.json</code>.</p>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#signal-context">Signal context</a>
+      <a href="#run-group">Run group</a>
+      <a href="#supervisor">Supervisor</a>
+      <a href="#errors">Errors and budget</a>
+      <a href="#composition">Compose with cli</a>
+      <a href="#contract">Contract</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

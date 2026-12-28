@@ -23,6 +23,7 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 - [Concepts](https://brickbay.github.io/bricks-go/docs/concepts/) — bricks, seams, contracts, and the CLI pipeline
 - [Using the cli brick](https://brickbay.github.io/bricks-go/docs/cli/) — struct inputs, validation, subcommands, config layering
 - [Using the cfg brick](https://brickbay.github.io/bricks-go/docs/cfg/) — layers, precedence, provenance, env and file sources
+- [Using the app brick](https://brickbay.github.io/bricks-go/docs/app/) — signals, run groups, supervised components, bounded shutdown
 - [Recipes](https://brickbay.github.io/bricks-go/docs/recipes/) — copy-paste starters for common workflows
 - [Troubleshooting](https://brickbay.github.io/bricks-go/docs/troubleshooting/) — common failure modes and fixes
 - [CLI reference](https://brickbay.github.io/bricks-go/docs/reference/cli/) — parsing rules, help, exit codes, lifecycle
@@ -36,14 +37,16 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 | --- | --- | --- |
 | [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, subcommands, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), opt-in shell completion for Bash/Zsh/Fish, and injectable output. Zero dependencies. |
 | [`cfg`](pkg/cfg/README.md) | `github.com/brickbay/bricks-go/pkg/cfg` | Layered flat config with deterministic precedence (later layers win), per-key provenance, struct binding with defaults and `Validate`, nested trees flattened to dotted keys, env/JSON/YAML-subset/dotenv parsing, and command-path key scoping. Zero dependencies. |
+| [`app`](pkg/app/README.md) | `github.com/brickbay/bricks-go/pkg/app` | Process lifecycle: signal-driven context cancellation, a run group with first-error reporting, supervised components with start/run/stop phases, startup hooks, a drain phase bounded by an injectable clock, and observable lifecycle state. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, and `pkg/cfg/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, and `ascii/cfg/layers.ascii` covers config precedence and sources.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, `pkg/cfg/brick.json`, `pkg/app/README.md`, and `pkg/app/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, `ascii/cfg/layers.ascii` covers config precedence and sources, and `ascii/app/lifecycle.ascii` covers shutdown and supervision.
 
 ## Install
 
 ```text
 go get github.com/brickbay/bricks-go/pkg/cli
 go get github.com/brickbay/bricks-go/pkg/cfg
+go get github.com/brickbay/bricks-go/pkg/app
 ```
 
 The module requires Go 1.24 or newer. Bricks are imported per package and have no dependencies beyond the standard library.
@@ -76,7 +79,7 @@ func main() {
 }
 ```
 
-Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), and [`examples/cfg`](examples/cfg) (layered config wired to cli flags).
+Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), [`examples/cfg`](examples/cfg) (layered config wired to cli flags), and [`examples/app`](examples/app) (supervised component wired to cli and signals).
 
 ## Features
 
@@ -88,13 +91,14 @@ Runnable copies live in [`examples/hello`](examples/hello) (single command), [`e
 - **Opt-in shell completion** — enable the built-in hidden `__complete` command and generate Bash, Zsh, or Fish scripts with `CompletionScript`; apps that never opt in are unchanged.
 - **Testable end to end** — `Execute(ctx, argv)` returns the exit code with injectable stdout and stderr and never calls `os.Exit`.
 - **Documented failure modes** — `brick.json` declares capabilities, concurrency, when to use the brick, and how it fails.
+- **Supervised process lifecycle** — the [`app`](pkg/app/README.md) brick handles signals, concurrent tasks, start/run/stop phases, and a bounded drain without owning signals twice when wired with `cli`.
 
 ## Development
 
 ```bash
 make check       # gofmt check, go vet, go test -race
 make test
-make build       # builds examples to bin/hello, bin/subcommands, and bin/cfg
+make build       # builds examples to bin/hello, bin/subcommands, bin/cfg, and bin/app
 make fmt
 make clean
 
@@ -117,15 +121,19 @@ bricks-go/
       subcommands.ascii subcommand behavior contract
     cfg/
       layers.ascii      config precedence and sources contract
+    app/
+      lifecycle.ascii   shutdown and supervision contract
   internal/
     yaml/           YAML subset parser shared by pkg/cfg
   pkg/
     cli/            brick source, tests, README, manifest
     cfg/            brick source, tests, README, manifest
+    app/            brick source, tests, README, manifest
   examples/
     hello/          smoke-test binary for pkg/cli
     subcommands/    command-tree example for pkg/cli
     cfg/            layered config example for pkg/cfg
+    app/            supervised lifecycle example for pkg/app
 ```
 
 Go does not require `pkg/`; this repo follows the hangarbay project layout. Binaries live under `cmd/<name>/main.go`; examples under `examples/<name>/`.
