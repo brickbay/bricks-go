@@ -156,6 +156,17 @@ func main() {
     <p>The full accepted behavior is in the
     <a href="../contracts/">subcommand contract</a>.</p>
 
+    <h2 id="shell-completion">Add shell completion</h2>
+    <p>Completion is optional. Set <code>App.Completion</code> to enable the built-in hidden
+    <code>__complete</code> command, then generate a script with <code>CompletionScript</code>:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>app := cli.App{Name: "task", Completion: true, Commands: commands}
+script, err := app.CompletionScript(cli.ShellBash) // ShellZsh, ShellFish</pre></div>
+    <p><code>app.Complete(words)</code> is the pure resolver behind the script: it offers visible
+    child commands, declared flags and short aliases, built-in help, and root version, then
+    falls back to shell file completion for operands and flag values. Hidden commands and flags
+    are never offered. With <code>App.Completion</code> false, <code>Execute</code> is unchanged
+    and <code>__complete</code> stays an unknown command.</p>
+
     <h2 id="config-layering">Layer config without guessing</h2>
     <p><code>Args.Set()</code> returns only flags that appeared on the command line. Defaults are
     absent and explicit empty values stay visible, so a cfg brick can apply precedence
@@ -198,8 +209,6 @@ code := app.Execute(context.Background(), []string{"--name", "Ada"})
 
     <h2 id="when-to-reach-for-something-else">When to reach for something else</h2>
     <ul>
-      <li><strong>Shell completion:</strong> deliberate non-goal for <code>cli</code>; use a
-      dedicated brick or library.</li>
       <li><strong>Env and config files:</strong> keep them in a cfg brick and pass
       <code>a.Set()</code> in.</li>
       <li><strong>Minimal scripts:</strong> the standard library <code>flag</code> package may be
@@ -222,6 +231,7 @@ code := app.Execute(context.Background(), []string{"--name", "Ada"})
       <a href="#define-inputs">Define inputs</a>
       <a href="#validate-values">Validate values</a>
       <a href="#subcommands">Subcommands</a>
+      <a href="#shell-completion">Shell completion</a>
       <a href="#config-layering">Config layering</a>
       <a href="#test-handlers">Test handlers</a>
       <a href="#when-to-reach-for-something-else">Alternatives</a>

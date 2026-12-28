@@ -6,8 +6,8 @@ module cli.subcommands
 #
 # Out of scope by decision, not by omission: persistent or inherited flags,
 # command aliases, prefix matching, typo suggestions, a built-in help
-# subcommand, per-command exit codes, shell completion, and environment or
-# config layering.
+# subcommand, per-command exit codes, environment or config layering, and
+# completion dispatch (completion is covered by cli.completion).
 #
 # The existing single-command contract of the cli brick (flag syntax, short
 # clusters, set versus unset tracking, per-flag validation, struct inputs,

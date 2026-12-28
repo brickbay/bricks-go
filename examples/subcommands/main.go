@@ -29,10 +29,11 @@ func main() {
 	var list listInputs
 
 	os.Exit(cli.Main(cli.App{
-		Name:    "task",
-		Summary: "track tasks",
-		Version: "1.0.0",
-		Inputs:  &root,
+		Name:       "task",
+		Summary:    "track tasks",
+		Version:    "1.0.0",
+		Completion: true,
+		Inputs:     &root,
 		Commands: []cli.Command{
 			{
 				Name:     "add",

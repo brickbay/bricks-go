@@ -2,7 +2,8 @@
 //
 // It parses typed flags with set/unset tracking, supports subcommands as a
 // command tree, renders deterministic usage and help text, applies standard
-// exit codes, and separates usage errors from runtime errors. It deliberately
+// exit codes, offers opt-in shell completion, and separates usage errors from
+// runtime errors. It deliberately
 // does not handle environment variables, config files, or precedence rules;
 // pass Args.Set to a config merge brick so flag precedence stays in one place.
 package cli
@@ -67,6 +68,10 @@ type App struct {
 	// the first positional token selects a command and the tokens after it
 	// belong to that command, Run becomes optional, and Operands must be empty.
 	Commands []Command
+	// Completion enables the built-in hidden "__complete" command used by
+	// generated completion scripts. It is opt-in and leaves Execute unchanged
+	// when false.
+	Completion bool
 	// ExitCodes overrides the standard exit codes when set.
 	ExitCodes ExitCodes
 	// Stdout and Stderr default to os.Stdout and os.Stderr.
@@ -132,6 +137,11 @@ func (app App) Execute(ctx context.Context, argv []string) int {
 	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid app: %v\n", err)
 		return codes.Error
+	}
+
+	if app.Completion && len(argv) > 0 && argv[0] == "__complete" {
+		writeCandidates(stdout, completeTree(root, argv[1:]))
+		return codes.OK
 	}
 
 	node := root

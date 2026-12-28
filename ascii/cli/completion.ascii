@@ -1,0 +1,206 @@
+module cli.completion
+
+use cli.subcommands as sub
+
+# Optional shell-completion surface for the cli brick. The app opts in with
+# App.Completion, which reserves the built-in hidden command "__complete"
+# (command names cannot begin with "_", so it conflicts with no user command).
+# Completion scripts call that hidden command; the tree is consulted at
+# completion time and is never embedded in a script.
+
+enum Shell
+  Bash
+  Zsh
+  Fish
+
+type Candidate = {
+  value: Text,
+  description: Text
+}
+
+type CompletionRequest = {
+  tree: sub.AppTree,
+  words: [Text]
+}
+
+type CompletionOutcome = { candidates: [Candidate] }
+
+feature Completion
+  input: CompletionRequest
+  output: CompletionOutcome
+
+  architecture completion-flow
+    +-----------+     Tab key      +-------------------------+
+    | CLI user  |----------------->|  Shell (bash/zsh/fish)  |
+    +-----------+                  |  runs generated hook    |
+                                   +------------+------------+
+                                                |
+                                                | words before the cursor
+                                                v
+                                   +-------------------------+
+                                   |  Generated script       |
+                                   |  calls app __complete   |
+                                   +------------+------------+
+                                                |
+                                                | hidden built-in command
+                                                v
+                                   +-------------------------+
+                                   |  App.Execute            |
+                                   |  intercepts only when   |
+                                   |  Completion is true     |
+                                   +------------+------------+
+                                                |
+                                                | CompletionRequest
+                                                v
+                                   +-------------------------+
+                                   |  Completion resolver    |
+                                   |  resolves existing      |
+                                   |  CommandNode tree       |
+                                   +------------+------------+
+                                                |
+                    +---------------------------+---------------------------+
+                    v                           v                           v
+         +------------------+        +------------------+        +------------------+
+         | Child commands   |        | Flags declared   |        | Operands or      |
+         | visible children |        | on current node, |        | flag values      |
+         | of current node  |        | built-ins, short |        | return no        |
+         | in tree order    |        | aliases          |        | candidates       |
+         +------------------+        +------------------+        +------------------+
+
+  relationships none: completion resolves candidates from the existing tree and owns no entities.
+
+  operation completion_script(app: sub.AppTree, shell: Shell) -> Text
+    MUST return a shell script for Bash, Zsh, or Fish that calls the app's
+    built-in "__complete" command with the words up to the cursor.
+    MUST NOT embed command, flag, or choice names in the script.
+    MUST return an error naming the shell when the shell is unknown.
+    MUST return an error when App.Completion is false.
+    MUST use a shell function name derived from the app name with non-alphanumeric
+    characters replaced by "_".
+    MUST fall back to the shell's file completion when __complete returns no
+    candidates.
+
+  operation complete(app: sub.AppTree, words: [Text]) -> CompletionOutcome
+    MUST be a pure function of the request: no handler execution, flag
+    validation, environment access, config reads, or file system writes.
+    MUST build and validate the command tree before resolving any word.
+    MUST return candidates in deterministic order: commands in definition
+    order, declared flags in definition order, then built-in flags.
+
+  # Enablement and dispatch
+
+  MUST leave Execute unchanged, including treating "__complete" as an unknown
+  command, when App.Completion is false.
+  MUST intercept an argv whose first token is "__complete" when App.Completion
+  is true, before node parsing or help/version handling for any other command.
+  MUST pass the tokens after "__complete" as words to the resolver, even when
+  they start with "-" or equal "--".
+  MUST write one candidate per line to stdout: value alone when the description
+  is empty, or value, a single tab, and the description otherwise.
+  MUST replace any tab or newline inside a candidate value or description with
+  a space before writing.
+  MUST return the ok exit code after printing candidates.
+  MUST report an invalid app tree as "error: invalid app: <reason>" on stderr
+  and return the error exit code.
+
+  # Word resolution
+
+  MUST treat an empty words list as one empty partial word.
+  MUST treat the last word as the partial token being completed and every
+  earlier word as committed argv resolved with the same rules Execute uses:
+  exact command names, flag value arity, short clusters, inline "=", and "--".
+  MUST skip the value token that follows a value-taking flag when resolving
+  committed words.
+  MUST return no candidates when a committed token cannot be resolved as a
+  command or flag of the node being resolved.
+  MUST return no candidates when the committed words end with a value-taking
+  flag that still expects its value, letting the shell complete files.
+  MUST reset the set of already-seen flags when descending into a child command.
+
+  # Candidates
+
+  MUST offer visible child command names when the partial token does not start
+  with "-" at a branch node, matching by string prefix and excluding hidden
+  children.
+  MUST offer no candidates when the partial token does not start with "-" at a
+  leaf node, letting the shell complete files for operands.
+  MUST offer flag forms when the partial token starts with "-": "--name" for
+  every visible declared flag and its "-x" short alias when present, plus
+  "--help" on every node and "--version" on the root when a version is set.
+  MUST match flag forms by string prefix, so "-" may offer both long and short
+  forms while "--" offers only long forms.
+  MUST exclude hidden flags from candidates.
+  MUST exclude a non-list flag already present in the committed words of the
+  current node; MUST allow a StringList flag to be offered again.
+  MUST NOT offer values for a flag or operand: cli has no choices metadata, so
+  those positions return no candidates and rely on the shell file fallback.
+  MUST NOT suggest approximate matches when the prefix matches nothing.
+
+  # Scripts
+
+  MUST generate a Bash script that calls `complete -o default -F` on a function
+  that splits candidate lines on the first tab.
+  MUST generate a Zsh script with a `#compdef` line that uses _describe for
+  descriptions and _files when no candidates are returned.
+  MUST generate a Fish script that uses `commandline -opc` plus
+  `commandline -ct` and registers `complete -c` with a completion function.
+  MUST NOT require any external command beyond the app binary itself.
+
+  sequence request-completion
+          +-------------------+         +-------------------+         +-------------------+         +-------------------+
+          | CLI user          |         | Generated script  |         | App.Execute       |         | Resolver          |
+          +---------+---------+         +---------+---------+         +---------+---------+         +---------+---------+
+                    |                             |                             |                             |
+                    | Tab on task r               |                             |                             |
+                    |---------------------------->|                             |                             |
+                    |                             | task __complete words       |                             |
+                    |                             |---------------------------->|                             |
+                    |                             |                             | complete(words)             |
+                    |                             |                             |---------------------------->|
+                    |                             |                             |                             | [Candidate]
+                    |                             |                             |<----------------------------|
+                    |                             |                             | [Candidate]                 |
+                    |                             |<----------------------------|                             |
+                    |                             | matching tokens             |                             |
+                    |<----------------------------|                             |                             |
+                    |                             |                             |                             |
+
+  example complete-subcommand
+    app: root "task" with child "add", child "list", hidden child "debug"
+    words: ["li"]
+    => candidates [{ value: "list", description: "list tasks" }]
+
+  example complete-flag
+    app: root "task" with flag "store" (short "s") taking a value and child "list"
+    words: ["--st"]
+    => candidates [{ value: "--store", description: "task store" }]
+
+  example complete-short-and-long
+    app: root "task" with flag "verbose" (short "v") and flag "version" not set
+    words: ["-"]
+    => candidates [{ value: "--verbose", description: "verbose output" }, { value: "-v", description: "verbose output" }, { value: "--help", description: "show this help" }]
+
+  example complete-after-devnull-dash
+    app: root "task" with child "list"
+    words: ["--", ""]
+    => candidates [{ value: "list", description: "list tasks" }]
+
+  example complete-flag-value
+    app: root "task" with flag "store" taking a value
+    words: ["--store", ""]
+    => candidates []
+
+  example complete-leaf-operand
+    app: root "task" with child "add" taking operands
+    words: ["add", "fi"]
+    => candidates []
+
+  example unknown-command-prefix (illustrative)
+    app: root "task" with child "list"
+    words: ["bogus"]
+    => candidates []
+
+  example disabled-completion
+    app: root "task" with child "list" and Completion false
+    argv: ["__complete", "li"]
+    => exit_code 2, stderr "error: unknown command \"__complete\"\nusage: task COMMAND\n"

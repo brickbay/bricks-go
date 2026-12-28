@@ -337,6 +337,28 @@ func main() {
     <p>The accepted behavior is recorded in the
     <a href="../../contracts/">subcommand contract</a> at <code>ascii/cli/subcommands.ascii</code>.</p>
 
+    <h2 id="shell-completion">Shell completion</h2>
+    <p>Completion is optional. Set <code>App.Completion</code> to enable the built-in hidden
+    <code>__complete</code> command, then generate a Bash, Zsh, or Fish script with
+    <code>app.CompletionScript(shell)</code>. The script calls <code>&lt;app&gt; __complete</code>
+    and falls back to shell file completion when no candidates are returned.</p>
+    <ul>
+      <li><code>app.Complete(words)</code> is the pure resolver behind the script; the last word
+      is the partial token, and an empty list completes the root.</li>
+      <li>Visible child commands are offered in definition order; hidden commands are never
+      offered. Flag forms cover visible declared flags, short aliases, <code>--help</code> on
+      every node, and root <code>--version</code> when set; hidden flags and flags already
+      present are omitted (string-list flags may repeat).</li>
+      <li>Resolution follows <code>Execute</code> rules: exact command names, flag arity, short
+      clusters, inline <code>=</code>, and <code>--</code>. Operands and flag values return no
+      candidates so the shell completes files.</li>
+      <li><code>__complete</code> prints one candidate per line as <code>value</code> or
+      <code>value&lt;TAB&gt;description</code>, replacing embedded tabs and newlines with
+      spaces. With <code>App.Completion</code> false, <code>__complete</code> stays an unknown
+      command.</li>
+    </ul>
+    <p>The accepted behavior is recorded in <code>ascii/cli/completion.ascii</code>.</p>
+
     <h2 id="help-and-version">Help and version</h2>
     <ul>
       <li><code>-h</code> and <code>--help</code> print help for the node being parsed to stdout

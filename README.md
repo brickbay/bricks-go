@@ -34,10 +34,10 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 
 | Brick | Import | What it does |
 | --- | --- | --- |
-| [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, subcommands, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), and injectable output. Zero dependencies. |
+| [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, subcommands, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), opt-in shell completion for Bash/Zsh/Fish, and injectable output. Zero dependencies. |
 | [`cfg`](pkg/cfg/README.md) | `github.com/brickbay/bricks-go/pkg/cfg` | Layered flat config with deterministic precedence (later layers win), per-key provenance, struct binding with defaults and `Validate`, nested trees flattened to dotted keys, env/JSON/YAML-subset/dotenv parsing, and command-path key scoping. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, and `pkg/cfg/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support and `ascii/cfg/layers.ascii` covers config precedence and sources.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, and `pkg/cfg/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, and `ascii/cfg/layers.ascii` covers config precedence and sources.
 
 ## Install
 
@@ -85,6 +85,7 @@ Runnable copies live in [`examples/hello`](examples/hello) (single command), [`e
 - **Subcommands in the same brick** — nested command trees with per-command inputs, help, validation, and exit-code scoping.
 - **CLI-only set/unset tracking** — `Args.Provided` and `Args.Set()` report only what the user typed so the [`cfg`](pkg/cfg/README.md) brick can layer flags > env > file > defaults.
 - **Standard exit codes** — 0 ok, 1 runtime or wiring error, 2 usage with the synopsis; overridable per app.
+- **Opt-in shell completion** — enable the built-in hidden `__complete` command and generate Bash, Zsh, or Fish scripts with `CompletionScript`; apps that never opt in are unchanged.
 - **Testable end to end** — `Execute(ctx, argv)` returns the exit code with injectable stdout and stderr and never calls `os.Exit`.
 - **Documented failure modes** — `brick.json` declares capabilities, concurrency, when to use the brick, and how it fails.
 

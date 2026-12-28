@@ -13,6 +13,7 @@ Use `cli` when you want:
 - **Nested subcommands** — per-command inputs, help, validation, and exit-code scoping under one testable entry point.
 - **CLI-only set/unset tracking** — `Provided` and `Set()` report only what the user typed so config precedence lives in one merge layer.
 - **Deterministic help and standard exit codes** — 0 ok, 1 runtime or wiring error, 2 usage with the synopsis; overridable per app.
+- **Opt-in shell completion** — enable the built-in hidden `__complete` command and generate Bash, Zsh, or Fish scripts; apps that never opt in are unchanged.
 
 ## Install
 
@@ -338,9 +339,31 @@ Usage errors include unknown flags, missing or invalid flag values, missing requ
 - `app.Execute(ctx, argv)` is the testable form: it takes arguments without the program name, uses the caller's context, writes to `App.Stdout` and `App.Stderr` (defaulting to the process streams), and returns the exit code.
 - The brick is `safe`: parsing allocates per-invocation state, builds the command tree from the configured `App` for each call, and never mutates the `App`. Per-invocation output writers and `Inputs` structs should not be shared across concurrent `Execute` calls.
 
+### Shell completion
+
+Completion is optional. Set `App.Completion` to enable the built-in hidden `__complete` command, then generate a script for the user's shell:
+
+```go
+app := cli.App{
+	Name:       "task",
+	Version:    "1.0.0",
+	Completion: true,
+	Commands:   commands,
+}
+
+script, err := app.CompletionScript(cli.ShellBash) // or cli.ShellZsh, cli.ShellFish
+```
+
+- `app.CompletionScript(shell)` returns a Bash, Zsh, or Fish script that calls `<app> __complete` and falls back to file completion when no candidates are returned. It returns an error for an unknown shell or when `App.Completion` is false.
+- `app.Complete(words)` is the pure resolver behind the script: `words` are the arguments after the program name up to the cursor, with the last word treated as the partial token. It returns `[]cli.Candidate` values with optional descriptions, or a wiring error for an invalid app tree.
+- Command names come from the visible children of the current node, in definition order; hidden commands are never offered. Flag forms come from visible declared flags on the current node plus `--help` on every node and root `--version` when set; hidden flags are omitted, and a non-list flag already present is not offered again.
+- Resolution follows the same rules as `Execute`: exact command names, flag arity, short clusters, inline `=`, and `--`. A flag value or leaf operand position returns no candidates, letting the shell complete files.
+- When `App.Completion` is false, `Execute` is unchanged and `__complete` remains an unknown command. Wiring errors are still reported as `error: invalid app: ...` with the error exit code before any candidates are produced.
+- `__complete` writes one candidate per line on stdout as `value` or `value<TAB>description`, with tabs and newlines inside values or descriptions replaced by spaces.
+
 ## Layout
 
-This brick lives in `pkg/cli` of `github.com/brickbay/bricks-go`, so the import is `github.com/brickbay/bricks-go/pkg/cli` and the package name is `cli`. The behavior contract for subcommands is `ascii/cli/subcommands.ascii`. The smoke-test binaries are `examples/hello` and `examples/subcommands` in the repo root. Repo-wide commands live in the root `Makefile` (`make build`, `make test`, `make vet`, `make fmt`, `make check`).
+This brick lives in `pkg/cli` of `github.com/brickbay/bricks-go`, so the import is `github.com/brickbay/bricks-go/pkg/cli` and the package name is `cli`. The behavior contracts are `ascii/cli/subcommands.ascii` and `ascii/cli/completion.ascii`. The smoke-test binaries are `examples/hello` and `examples/subcommands` in the repo root. Repo-wide commands live in the root `Makefile` (`make build`, `make test`, `make vet`, `make fmt`, `make check`).
 
 ## Comparison with other Go CLI libraries
 
@@ -357,7 +380,7 @@ No other Go CLI library ships this combination in one small, dependency-free pac
 5. **Zero dependencies.** Only the standard library.
 6. **Subcommands in the same brick.** `App.Commands` nests to any depth with per-command flags, inputs structs, help, validation, and exit-code scoping, so `Execute(ctx, argv)` stays the single testable entry point and no separate dispatch layer has to re-derive flag arity.
 
-Shell completion is a deliberate non-goal here: it is a separate brick, so a single-command tool never carries completion scripts it does not use.
+Shell completion is opt-in in this brick: set `App.Completion` and generate a script with `CompletionScript`, so a single-command tool never carries completion scripts it does not use.
 
 ### Feature matrix
 
@@ -373,13 +396,13 @@ Legend: `✓` supported or built in · `◐` partial, opt-in, or needs a qualifi
 | Usage errors print the synopsis | ✓ | ✗ | ✗ | ✗ | ◐ configurable | ✗ | ✗ | ✓ |
 | Testable without `os.Exit` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ injectable |
 | Subcommands | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Shell completion | ✗* | ✗ | ✓ | ✓ | ✗ | ◐ protocol | ✗ | ✗ |
+| Shell completion | ◐ opt-in | ✗ | ✓ | ✓ | ✗ | ◐ protocol | ✗ | ✗ |
 | Env / config layering | ✗* cfg brick | ✗ | ◐ Viper | ◐ env only | ✓ env + config | ◐ env + INI | ✓ built in | ◐ env only |
 | Zero runtime dependencies | ✓ | ✓ | ✗ pflag, mousetrap | ✓ Go 1.26 | ✓ | ✗ x/sys | ◐ core only | ✗ go-scalar |
 
 Notes on the qualifiers:
 
-- **cli:** `✓` means built in with no extra plumbing; `✗*` marks deliberate non-goals that live in separate bricks. `Rules` is the chainable builder API on named field types.
+- **cli:** `✓` means built in with no extra plumbing; `◐` means opt-in; `✗*` marks deliberate non-goals that live in separate bricks. `Rules` is the chainable builder API on named field types.
 - **stdlib `flag`:** `◐` for flags means basic types only; set tracking needs `Visit` bookkeeping.
 - **Cobra + pflag:** env/config needs Viper; per-flag validation needs a custom `pflag.Value` or `PreRunE`.
 - **urfave/cli v3:** `IsSet` also fires for env and file sources; short clusters need `UseShortOptionHandling`; exit codes go through `ExitCoder`.
@@ -390,7 +413,7 @@ Notes on the qualifiers:
 
 ### When to reach for the others
 
-- **Cobra, urfave/cli, Kong:** you need shell completion today, or a wider flag ecosystem (Cobra, urfave/cli); nested subcommands are built into this brick.
+- **Cobra, urfave/cli, Kong:** you want shell completion bundled by default or a wider flag ecosystem (Cobra, urfave/cli); nested subcommands and opt-in completion are built into this brick.
 - **ff:** flags > env > config precedence is the central problem of the app.
 - **go-flags, go-arg:** you prefer defining options with struct tags on one struct.
 - **stdlib `flag`:** minimal scripts where defaults and a simple error mode suffice.

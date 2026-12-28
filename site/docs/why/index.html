@@ -109,8 +109,6 @@
       global state; bricks are ordinary Go packages.</li>
       <li><strong>A config loader.</strong> The <code>cli</code> brick does not read environment
       variables, config files, or precedence rules; that belongs to a cfg brick.</li>
-      <li><strong>A shell completion layer.</strong> Completion is a deliberate non-goal for
-      <code>cli</code> and belongs in a separate brick.</li>
       <li><strong>A monolith.</strong> Bricks do not import each other. If two pieces need to
       cooperate, the app wires them at the top.</li>
       <li><strong>A replacement for the standard library everywhere.</strong> If <code>flag</code>

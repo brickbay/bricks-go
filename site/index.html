@@ -250,8 +250,9 @@
       </details>
       <details>
         <summary>Does cli support shell completion?</summary>
-        <p>Not in this brick. Shell completion is a deliberate non-goal so single-command tools
-        don't carry completion scripts they never use; it belongs in a separate brick.</p>
+        <p>Yes, opt-in. Set <code>App.Completion</code> to enable the hidden
+        <code>__complete</code> command and call <code>CompletionScript</code> for Bash, Zsh, or
+        Fish. Apps that never opt in are unchanged.</p>
       </details>
       <details>
         <summary>How is it tested?</summary>
