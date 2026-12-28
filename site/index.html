@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bricks-go · reusable Go bricks for building apps</title>
+<meta name="description" content="Reusable Go bricks for building apps: small, dependency-light packages behind one seam, with manifests, tests, and behavior contracts next to the code.">
+<link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+<link rel="stylesheet" href="assets/site.css">
+<meta name="theme-color" content="#11111b">
+</head>
+<body class="home">
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="index.html"><img class="mark" src="assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <nav class="topnav">
+      <a href="docs/">docs</a>
+      <a href="docs/quickstart/">quickstart</a>
+      <a href="docs/cli/">cli</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<main id="content">
+  <section class="hero">
+    <p class="eyebrow">brickbay</p>
+    <h1>Reusable Go bricks for<br><span class="hl">building apps</span></h1>
+    <p class="lede">
+      Small, dependency-light Go packages behind one seam. Pick the bricks you need, wire them
+      together at the app level, and keep each piece easy to test in isolation.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="docs/quickstart/">Quickstart</a>
+      <a class="btn" href="docs/">Read the docs</a>
+      <a class="btn" href="https://github.com/brickbay/bricks-go">View source</a>
+    </div>
+    <div class="chips">
+      <span class="chip">Go 1.24+</span>
+      <span class="chip">zero dependencies</span>
+      <span class="chip">struct inputs</span>
+      <span class="chip">subcommands</span>
+      <span class="chip">race-tested</span>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>What it looks like</h2>
+    <p>One brick today: <code>cli</code>. Define flags as a Go struct, get typed parsing,
+    validation, help, exit codes, and a testable entry point without adding dependencies.</p>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmt"># Typed flags from a struct, with defaults and validation</span>
+<span class="cmd">go</span> run ./examples/hello --name Ada     <span class="cmt"># → Hello, Ada!</span>
+
+<span class="cmt"># Deterministic help built from the same definitions</span>
+<span class="cmd">go</span> run ./examples/hello --help         <span class="cmt"># → usage, flags, defaults</span>
+
+<span class="cmt"># Usage errors print the error and synopsis, exit 2</span>
+<span class="cmd">go</span> run ./examples/hello --bogus        <span class="cmt"># → error: unknown flag --bogus</span></pre></div>
+  </section>
+
+  <section class="section">
+    <h2>Quick start</h2>
+    <p>Get one command working in four steps. The full walkthrough is in the
+    <a href="docs/quickstart/">Quickstart</a>.</p>
+    <ol class="steps">
+      <li class="step">
+        <span class="num">01</span>
+        <h3>Install the brick</h3>
+        <p>Add the module to an existing Go app.</p>
+        <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">go</span> get github.com/brickbay/bricks-go/pkg/cli</pre></div>
+      </li>
+      <li class="step">
+        <span class="num">02</span>
+        <h3>Define inputs</h3>
+        <p>Use a struct for flags, defaults, and validation.</p>
+        <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type inputs struct {
+	Name cli.Name `cli:"name" short:"n" default:"world"`
+	Port cli.Port `cli:"port" default:"8080"`
+}</pre></div>
+      </li>
+      <li class="step">
+        <span class="num">03</span>
+        <h3>Run and inspect</h3>
+        <p>Help text is deterministic and usage errors exit 2.</p>
+        <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">go</span> run ./examples/hello Ada
+<span class="cmd">go</span> run ./examples/hello --help</pre></div>
+      </li>
+      <li class="step">
+        <span class="num">04</span>
+        <h3>Verify</h3>
+        <p>Format, vet, race tests, and site tests in one command.</p>
+        <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">make</span> check</pre></div>
+      </li>
+    </ol>
+  </section>
+
+  <section class="section">
+    <h2>Start here</h2>
+    <div class="cards two">
+      <a class="card" href="docs/why/">
+        <span class="icon-tile tile-lavender" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg></span>
+        <b>Why bricks-go?</b>
+        <span>What problem it solves, where it fits, and what it doesn't try to be.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="docs/quickstart/">
+        <span class="icon-tile tile-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg></span>
+        <b>Quickstart</b>
+        <span>Install the cli brick and run your first typed command.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="docs/concepts/">
+        <span class="icon-tile tile-green" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></span>
+        <b>Concepts</b>
+        <span>The mental model: bricks, seams, manifests, contracts, and composition.</span>
+        <span class="arrow">→</span>
+      </a>
+      <a class="card" href="docs/cli/">
+        <span class="icon-tile tile-peach" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg></span>
+        <b>Using the cli brick</b>
+        <span>Typed struct inputs, validation, subcommands, and testable handlers.</span>
+        <span class="arrow">→</span>
+      </a>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Why bricks-go</h2>
+    <p>Bricks are small on purpose. Each brick holds one seam, its behavior contract, and the
+    tests that pin it down, so an app can choose the pieces it needs and wire them itself.</p>
+    <div class="cards">
+      <div class="card">
+        <b>One seam per brick</b>
+        <span>A small package with a narrow public surface and its own tests, easy to adopt,
+        replace, or read end to end.</span>
+      </div>
+      <div class="card">
+        <b>Docs and metadata beside code</b>
+        <span><code>README.md</code> and <code>brick.json</code> describe what the brick does,
+        when to use it, and how it fails.</span>
+      </div>
+      <div class="card">
+        <b>Compose at the app level</b>
+        <span>Bricks do not import each other. An app wires them together, keeping dependencies
+        explicit.</span>
+      </div>
+      <div class="card">
+        <b>Zero dependencies</b>
+        <span>The <code>cli</code> brick uses only the standard library: no third-party packages
+        or runtime surprises.</span>
+      </div>
+      <div class="card">
+        <b>Explicit contracts</b>
+        <span>Behavior contracts live in <code>ascii/</code> as reviewable source, next to the
+        package they describe.</span>
+      </div>
+      <div class="card">
+        <b>Testable end to end</b>
+        <span><code>Execute(ctx, argv)</code> returns the exit code with injectable streams and
+        never calls <code>os.Exit</code>.</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>The cli brick</h2>
+    <p><code>cli</code> gives Go apps typed flags, subcommands, deterministic help, standard exit
+    codes, and injectable output, with no dependencies beyond the standard library.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>what you get</th></tr>
+        <tr><td>Typed flags</td><td>Struct inputs with tags or a code-first <code>Flags</code> API</td></tr>
+        <tr><td>Validation</td><td>Chainable rule builders, built-in field types, cross-field <code>Validate()</code></td></tr>
+        <tr><td>Subcommands</td><td>Unlimited command nesting with per-command inputs and help</td></tr>
+        <tr><td>Config layering</td><td><code>Args.Set()</code> reports only explicitly passed flags</td></tr>
+        <tr><td>Testing</td><td><code>Execute(ctx, argv)</code> returns the exit code with injectable streams</td></tr>
+        <tr><td>Exit codes</td><td><code>0</code> ok, <code>1</code> runtime or wiring, <code>2</code> usage with synopsis</td></tr>
+      </table>
+    </div>
+    <p><a href="docs/cli/">Read the guide →</a> · <a href="docs/reference/cli/">CLI reference →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>How it compares</h2>
+    <p><code>cli</code> is deliberately narrow: one dependency-free seam for typed flags,
+    validation, subcommands, help, and exit codes.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>cli</th><th>stdlib flag</th><th>Cobra + pflag</th><th>Kong</th></tr>
+        <tr><td>Typed flags (durations, lists, paths)</td><td>✓</td><td>◐ basic</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Short flag clusters</td><td>✓</td><td>✗</td><td>✓</td><td>✓</td></tr>
+        <tr><td>CLI-only set/unset tracking</td><td>✓</td><td>◐ <code>Visit</code></td><td>✓ <code>Changed</code></td><td>✗</td></tr>
+        <tr><td>Built-in per-flag validation</td><td>✓</td><td>✗</td><td>✗</td><td>✓</td></tr>
+        <tr><td>Standard exit codes built in</td><td>✓ 0/1/2</td><td>✗</td><td>✗</td><td>◐</td></tr>
+        <tr><td>Subcommands</td><td>✓</td><td>✗</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Testable without <code>os.Exit</code></td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Zero runtime dependencies</td><td>✓</td><td>✓</td><td>✗</td><td>✓</td></tr>
+      </table>
+    </div>
+    <p><code>✓</code> built in · <code>◐</code> partial or needs plumbing · <code>✗</code> not
+    built in. The full matrix, including urfave/cli, go-flags, ff, and go-arg, lives in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/cli/README.md">pkg/cli/README.md</a>.</p>
+  </section>
+
+  <section class="section">
+    <h2>FAQ</h2>
+    <div class="faq">
+      <details open>
+        <summary>Why does bricks-go exist?</summary>
+        <p>App plumbing should be small, explicit, and replaceable. Each brick packages one concern
+        behind a clear seam, with its docs, manifest, tests, and behavior contract next to the code.</p>
+      </details>
+      <details>
+        <summary>Is bricks-go a framework?</summary>
+        <p>No. Bricks are ordinary Go packages with no app container, code generation, or global
+        state. Bricks do not import each other; the app wires them together.</p>
+      </details>
+      <details>
+        <summary>Does the cli brick read environment variables or config files?</summary>
+        <p>No. Pass <code>Args.Set()</code> (scoped by <code>Args.CommandPath()</code> for
+        subcommands) to a config merge brick so flags, env, files, and defaults layer in one place.</p>
+      </details>
+      <details>
+        <summary>Does cli support shell completion?</summary>
+        <p>Not in this brick. Shell completion is a deliberate non-goal so single-command tools
+        don't carry completion scripts they never use; it belongs in a separate brick.</p>
+      </details>
+      <details>
+        <summary>How is it tested?</summary>
+        <p>Unit and race tests cover <code>pkg/cli</code>, the site has link, anchor, and code-block
+        tests, and CI runs on Ubuntu, macOS, and Windows plus a dedicated race job.</p>
+      </details>
+      <details>
+        <summary>Which Go versions are supported?</summary>
+        <p>Go 1.24 or newer. The <code>cli</code> brick depends only on the standard library.</p>
+      </details>
+    </div>
+  </section>
+
+  <section class="section">
+    <h2>Install</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">go</span> get github.com/brickbay/bricks-go/pkg/cli</pre></div>
+    <p>Requires Go 1.24 or newer. Add the brick to an existing module, or
+    <a href="docs/quickstart/">follow the quickstart</a> to build and run the examples.</p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="docs/">docs</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="assets/docs.js"></script>
+</body>
+</html>

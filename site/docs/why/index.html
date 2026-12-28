@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Why bricks-go? · bricks-go docs</title>
+<meta name="description" content="What problem bricks-go solves, where it fits, and what it doesn't try to be.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a class="active" href="./">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / why bricks-go?</div>
+    <h1>Why bricks-go?</h1>
+    <p class="lead">What problem bricks-go solves, where it fits, and what it doesn't try to be.</p>
+
+    <p><code>bricks-go</code> exists to keep app plumbing small, explicit, and replaceable. Each
+    brick packages one concern behind a clear seam so an app can adopt it, test it, or swap it
+    without dragging a framework along.</p>
+
+    <p>Common situations where a brick earns its keep:</p>
+    <ul>
+      <li>Adding a CLI to an internal tool without pulling in a dependency tree</li>
+      <li>Wanting typed flags, validation, help, and exit codes without hand-rolling parsing</li>
+      <li>Keeping config precedence out of the CLI layer so flags, env, and files merge in one
+      place</li>
+      <li>Sharing the same CLI behavior across services while keeping each package small</li>
+      <li>Testing command handling end to end without <code>os.Exit</code> getting in the way</li>
+    </ul>
+
+    <h2 id="what-problem-does-it-solve">What problem does it solve?</h2>
+    <p>bricks-go helps you answer: <strong>"What does this package own?"</strong></p>
+    <ul>
+      <li><strong>CLI behavior.</strong> The <code>cli</code> brick owns parsing, defaults,
+      validation, subcommand dispatch, help, and exit codes as one seam.</li>
+      <li><strong>Explicit dependencies.</strong> Each brick declares its capabilities and failure
+      modes in <code>brick.json</code>; the <code>cli</code> brick depends only on the standard
+      library.</li>
+      <li><strong>Precedence boundaries.</strong> <code>Args.Set()</code> reports only explicitly
+      passed flags, so a config merge brick can decide flags &gt; env &gt; file &gt; defaults.</li>
+      <li><strong>Behavior contracts.</strong> Accepted behavior lives in <code>ascii/</code> next
+      to the package, reviewable as first-class source.</li>
+      <li><strong>Composition.</strong> Bricks do not import each other; apps wire them together
+      and stay in control of how pieces fit.</li>
+    </ul>
+
+    <h2 id="when-bricks-go-is-useful">When bricks-go is useful even if you already use a CLI library</h2>
+    <p>Other Go CLI libraries are solid; bricks-go is shaped around a narrower set of concerns
+    that often get hand-written around them:</p>
+    <ul>
+      <li><strong>Zero dependencies.</strong> The <code>cli</code> brick is standard-library
+      only.</li>
+      <li><strong>CLI-only set/unset tracking.</strong> <code>Provided</code> and
+      <code>Set()</code> report exactly what the user typed; defaults never appear and explicit
+      empty values stay visible.</li>
+      <li><strong>Typed validation.</strong> Chainable rule builders, built-in validated field
+      types, and cross-field <code>Validate()</code> checks are wired before parsing.</li>
+      <li><strong>Standard exit codes.</strong> Usage errors are a distinct type that carries the
+      synopsis; runtime and wiring errors stay separate.</li>
+      <li><strong>Testable end to end.</strong> <code>Execute(ctx, argv)</code> returns the exit
+      code with injectable stdout and stderr.</li>
+      <li><strong>Subcommands in the same brick.</strong> Nested command trees keep per-command
+      flags, inputs, help, and validation under one entry point.</li>
+    </ul>
+
+    <h2 id="what-bricks-go-doesnt-try-to-be">What bricks-go doesn't try to be</h2>
+    <p>bricks-go stays small on purpose. It is <strong>not</strong>:</p>
+    <ul>
+      <li><strong>A framework.</strong> There is no app container, code generation, or shared
+      global state; bricks are ordinary Go packages.</li>
+      <li><strong>A config loader.</strong> The <code>cli</code> brick does not read environment
+      variables, config files, or precedence rules; that belongs to a config merge brick.</li>
+      <li><strong>A shell completion layer.</strong> Completion is a deliberate non-goal for
+      <code>cli</code> and belongs in a separate brick.</li>
+      <li><strong>A monolith.</strong> Bricks do not import each other. If two pieces need to
+      cooperate, the app wires them at the top.</li>
+      <li><strong>A replacement for the standard library everywhere.</strong> If <code>flag</code>
+      is enough for a small script, use it; bricks target apps that need more structure.</li>
+    </ul>
+
+    <div class="pager">
+      <a class="prev" href="../index.html"><span class="dir">previous</span>Introduction</a>
+      <a class="next" href="../quickstart/"><span class="dir">next</span>Quickstart</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#what-problem-does-it-solve">What problem does it solve?</a>
+      <a href="#when-bricks-go-is-useful">When it is useful</a>
+      <a href="#what-bricks-go-doesnt-try-to-be">What it doesn't try to be</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

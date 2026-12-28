@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concepts · bricks-go docs</title>
+<meta name="description" content="The mental model behind bricks-go: bricks, seams, manifests, contracts, and the CLI pipeline.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a class="active" href="./">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / introduction / concepts</div>
+    <h1>Concepts</h1>
+    <p class="lead">The mental model behind bricks-go.</p>
+
+    <p>bricks-go combines four ideas:</p>
+    <ol>
+      <li><strong>A brick is one seam.</strong> A small package with a narrow public surface,
+      its own tests, and a clear job.</li>
+      <li><strong>Metadata travels with the code.</strong> <code>README.md</code> documents the
+      brick and <code>brick.json</code> records what it does, when to use it, and its failure
+      modes.</li>
+      <li><strong>Contracts pin accepted behavior.</strong> Behavior contracts under
+      <code>ascii/</code> are reviewable first-class source.</li>
+      <li><strong>Apps wire bricks together.</strong> Bricks never import each other; the app
+      composes them and owns precedence and policy.</li>
+    </ol>
+
+    <h2 id="brick-boundaries">Brick boundaries</h2>
+    <p>Each brick lives under <code>pkg/&lt;name&gt;</code> and ships with:</p>
+    <ul>
+      <li>the package source and tests</li>
+      <li><code>README.md</code> with usage and behavior notes</li>
+      <li><code>brick.json</code> with capabilities, concurrency, and failure modes</li>
+    </ul>
+    <p>Examples live under <code>examples/&lt;name&gt;</code>; binaries live under
+    <code>cmd/&lt;name&gt;</code>. A brick may depend on the standard library and shared port
+    modules, <strong>not</strong> on another brick or an app.</p>
+
+    <h2 id="cli-pipeline">The cli pipeline</h2>
+    <p>For each visited node in a command tree, <code>cli</code> runs the same sequence:</p>
+    <ol>
+      <li><strong>Parse</strong> flags and operands for that node's argv segment.</li>
+      <li><strong>Bind</strong> <code>Inputs</code> structs from the parsed values.</li>
+      <li><strong>Check</strong> required flags, then validate values and the struct's
+      <code>Validate()</code> cross-field rules.</li>
+      <li><strong>Run</strong> the node's handler with its own <code>Args</code>.</li>
+    </ol>
+    <p>Usage problems (unknown flag, bad value, missing required flag, unknown command) print an
+    error and the node synopsis and exit with code 2. Runtime errors from <code>Run</code> exit 1.
+    Wiring errors anywhere in the tree are reported with the command path before parsing and exit
+    1.</p>
+    <p>Help at a node prints that node's full-path synopsis and exits 0. <code>--version</code>
+    belongs to the root before any command name.</p>
+
+    <h2 id="set-versus-unset">Set versus unset and config precedence</h2>
+    <p>The <code>cli</code> brick tracks what the user actually typed, not the final value:</p>
+    <ul>
+      <li><code>a.Provided(name)</code> is true only when the flag appeared on the command line.</li>
+      <li>An explicit empty value (<code>--name ""</code>) is provided; a defaulted flag is not.</li>
+      <li><code>a.Set()</code> contains only explicitly passed flags, formatted as strings.</li>
+      <li>On a subcommand, <code>Set()</code> contains only that command's flags; pair it with
+      <code>a.CommandPath()</code>.</li>
+    </ul>
+    <p>This is the seam for config precedence. The <code>cli</code> brick does not read
+    environment variables or config files: pass <code>a.Set()</code> to a config merge brick so
+    flags &gt; env &gt; file &gt; defaults live in one place.</p>
+
+    <h2 id="testable-entry-point">Testable entry point</h2>
+    <p><code>cli.Main(app)</code> is the process entry: it installs a context cancelled on
+    <code>SIGINT</code> and <code>SIGTERM</code> and returns the exit code.
+    <code>app.Execute(ctx, argv)</code> is the testable form: it takes arguments without the
+    program name, uses the caller's context, writes to <code>App.Stdout</code> and
+    <code>App.Stderr</code>, and never calls <code>os.Exit</code>.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>var out, errOut bytes.Buffer
+app := cli.App{
+	Name:   "hello",
+	Stdout: &amp;out,
+	Stderr: &amp;errOut,
+	Run:    func(ctx context.Context, a cli.Args) error { return nil },
+}
+code := app.Execute(context.Background(), []string{"--name", "Ada"})</pre></div>
+
+    <h2 id="concurrency">Concurrency and ownership</h2>
+    <p>The <code>cli</code> brick is <code>safe</code>: parsing allocates per-invocation state,
+    builds the command tree from the configured <code>App</code> for each call, and never mutates
+    the <code>App</code>. Per-invocation output writers and <code>Inputs</code> structs should not
+    be shared across concurrent <code>Execute</code> calls.</p>
+
+    <h2 id="platform">Platform and tooling</h2>
+    <ul>
+      <li><strong>Go 1.24+</strong>; standard library only.</li>
+      <li><strong>Examples:</strong> <code>examples/hello</code> for a single command and
+      <code>examples/subcommands</code> for a nested tree.</li>
+      <li><strong>Repo checks:</strong> <code>make check</code> runs gofmt, vet, and race tests.</li>
+      <li><strong>Site:</strong> static HTML in <code>site/</code>; <code>make site-build</code>
+      assembles <code>_site/</code> for GitHub Pages.</li>
+    </ul>
+
+    <div class="pager">
+      <a class="prev" href="../quickstart/"><span class="dir">previous</span>Quickstart</a>
+      <a class="next" href="../cli/"><span class="dir">next</span>Using the cli brick</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#brick-boundaries">Brick boundaries</a>
+      <a href="#cli-pipeline">The cli pipeline</a>
+      <a href="#set-versus-unset">Set vs unset</a>
+      <a href="#testable-entry-point">Testable entry point</a>
+      <a href="#concurrency">Concurrency</a>
+      <a href="#platform">Platform and tooling</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

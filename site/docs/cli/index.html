@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the cli brick · bricks-go docs</title>
+<meta name="description" content="Use the cli brick for typed struct inputs, validation, nested subcommands, config precedence, and testable command handlers.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a class="active" href="./">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / cli</div>
+    <h1>Using the cli brick</h1>
+    <p class="lead">Apply one typed CLI layer to simple commands and nested command trees.</p>
+
+    <p><code>cli</code> handles flags, defaults, validation, subcommands, help, and exit codes
+    in one dependency-free package. This guide walks through the common workflows; the
+    <a href="../reference/cli/">CLI reference</a> has every parsing rule and field type.</p>
+
+    <h2 id="when-to-use-it">When to reach for the cli brick</h2>
+    <ul>
+      <li>An app needs typed flags, repeatable list flags, or durations without third-party
+      dependencies.</li>
+      <li>Flags come from a config merge layer and you need to know exactly what the user typed.</li>
+      <li>A command tree needs per-command inputs, help, and validation under one entry point.</li>
+      <li>You want handlers tested end to end without <code>os.Exit</code> in the way.</li>
+    </ul>
+
+    <h2 id="define-inputs">Define inputs as a struct</h2>
+    <p>Point <code>App.Inputs</code> at a struct. Exported fields become flags, names default to
+    kebab-case, and tags supply shortcuts, defaults, and usage text:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type inputs struct {
+	Name    cli.Name               `cli:"name" short:"n" default:"world" usage:"name to greet"`
+	Host    cli.Host               `cli:"host" default:"localhost" usage:"host to bind"`
+	Port    cli.Port               `cli:"port" default:"8080" usage:"listen port"`
+	Tags    cli.NonBlankStringList `cli:"tag" usage:"tag to apply"`
+	Config  string                 `cli:"config" kind:"path" usage:"config file"`
+	Token   string                 `cli:"token" kind:"secret" usage:"api token"`
+}</pre></div>
+    <ul>
+      <li><code>cli:"-"</code> skips a field; omit <code>cli</code> for kebab-case naming.</li>
+      <li><code>kind:"path"</code> gives a <code>FILE</code> placeholder; <code>kind:"secret"</code>
+      keeps values out of usage and validation errors.</li>
+      <li>Tag metadata also supports <code>placeholder</code>, <code>hidden</code>,
+      <code>required</code>, and optional <code>validate</code> rules.</li>
+      <li><code>Inputs</code> replaces the lower-level <code>Flags</code> API; set one or the other.</li>
+    </ul>
+
+    <h2 id="validate-values">Validate values</h2>
+    <p>Built-in field types cover common inputs; custom named types add chainable rules:
+    </p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type Slug string
+
+func (Slug) Rules(r *cli.StringRules) {
+	r.Pattern(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+}
+
+type inputs struct {
+	Name  cli.Name `cli:"name" short:"n" default:"world" usage:"name to greet"`
+	Slug  Slug     `cli:"slug" usage:"project slug"`
+	Limit cli.PositiveInt `cli:"limit" default:"20" usage:"max rows"`
+}</pre></div>
+    <ul>
+      <li>Defaults are validated when the app is wired; a bad default is
+      <code>error: invalid app: ...</code> and exits 1 before parsing.</li>
+      <li>Bad command-line values are usage errors (exit 2 with the synopsis):
+      <code>error: invalid value ... for --flag: ...</code>.</li>
+      <li>A struct <code>Validate() error</code> method runs after binding for cross-field checks.</li>
+      <li>Rules stop at the first failure and use short messages such as
+      <code>must be alphanumeric</code>.</li>
+    </ul>
+
+    <h2 id="subcommands">Add subcommands</h2>
+    <p>Set <code>App.Commands</code> to build a command tree. Each <code>Command</code> carries
+    its own <code>Inputs</code>, <code>Run</code>, and nested <code>Commands</code>:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type rootInputs struct {
+	Store string `cli:"store" kind:"path" default:"tasks.json" usage:"task store"`
+}
+
+type addInputs struct {
+	Tags cli.UniqueStrings    `cli:"tag" usage:"tag to apply"`
+	Due  cli.PositiveDuration `cli:"due" usage:"time until due"`
+}
+
+func main() {
+	var root rootInputs
+	var add addInputs
+	os.Exit(cli.Main(cli.App{
+		Name:     "task",
+		Summary:  "track tasks",
+		Version:  "1.0.0",
+		Inputs:   &amp;root,
+		Commands: []cli.Command{
+			{Name: "add", Summary: "add a task", Operands: "TITLE", Inputs: &amp;add, Run: runAdd},
+			{Name: "list", Summary: "list tasks", Run: runList},
+			{Name: "remote", Summary: "manage remotes", Commands: []cli.Command{
+				{Name: "add", Summary: "add a remote", Operands: "URL", Run: runRemoteAdd},
+			}},
+		},
+	}))
+}</pre></div>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">task</span> --store /tmp/tasks.json add "buy milk" --tag home --due 1h
+<span class="cmt"># → added "buy milk" to /tmp/tasks.json (tags [home], due in 1h0m0s)</span>
+<span class="cmd">task</span> --help
+<span class="cmt"># → usage, commands list, flags</span>
+<span class="cmd">task</span> bogus
+<span class="cmt"># → error: unknown command "bogus" (exit 2)</span></pre></div>
+    <ul>
+      <li>Flags are scoped to the node that declares them; there are no persistent or inherited
+      flags.</li>
+      <li>The first positional token at a branch selects the child by exact name; everything after
+      belongs to the child.</li>
+      <li>Each node parses, binds, and validates before its child is parsed.</li>
+      <li>Wiring errors name the command path: <code>error: invalid app: task remote add: ...</code>.</li>
+    </ul>
+    <p>The full accepted behavior is in the
+    <a href="../contracts/">subcommand contract</a>.</p>
+
+    <h2 id="config-layering">Layer config without guessing</h2>
+    <p><code>Args.Set()</code> returns only flags that appeared on the command line. Defaults are
+    absent and explicit empty values stay visible, so a config merge brick can apply precedence
+    in one place:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>// flags &gt; env &gt; file &gt; defaults; only a.Set() knows what the user typed
+merged := config.Merge(env, file, a.Set())
+
+// On a subcommand, Set() contains only that command's flags
+key := append(a.CommandPath(), flagName)</pre></div>
+    <p>Use <code>a.Provided(name)</code> when you only need a boolean answer. Accessors panic on
+    an unknown flag or mismatched type; that is app wiring, not user input.</p>
+
+    <h2 id="test-handlers">Test handlers end to end</h2>
+    <p><code>cli.Main</code> is for process entry; <code>Execute</code> is the testable form. It
+    takes arguments without the program name, writes to the configured streams, and returns the
+    exit code:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>var out, errOut bytes.Buffer
+app := cli.App{
+	Name:   "hello",
+	Stdout: &amp;out,
+	Stderr: &amp;errOut,
+	Inputs: &amp;in,
+	Run: func(ctx context.Context, a cli.Args) error {
+		fmt.Fprintf(&amp;out, "Hello, %s!\n", in.Name)
+		return nil
+	},
+}
+code := app.Execute(context.Background(), []string{"--name", "Ada"})
+// code == 0, out.String() == "Hello, Ada!\n"</pre></div>
+    <p>Return <code>cli.Usagef(...)</code> from a handler to get exit code 2 and the synopsis of
+    the command that returned it. <code>App.ExitCodes</code> overrides 0/1/2 per app.</p>
+
+    <h2 id="when-to-reach-for-something-else">When to reach for something else</h2>
+    <ul>
+      <li><strong>Shell completion:</strong> deliberate non-goal for <code>cli</code>; use a
+      dedicated brick or library.</li>
+      <li><strong>Env and config files:</strong> keep them in a config merge brick and pass
+      <code>a.Set()</code> in.</li>
+      <li><strong>Minimal scripts:</strong> the standard library <code>flag</code> package may be
+      enough.</li>
+      <li><strong>Wider flag ecosystem:</strong> Cobra, urfave/cli, or Kong fit; see the comparison
+      in
+      <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/cli/README.md">pkg/cli/README.md</a>.</li>
+    </ul>
+
+    <div class="pager">
+      <a class="prev" href="../concepts/"><span class="dir">previous</span>Concepts</a>
+      <a class="next" href="../recipes/"><span class="dir">next</span>Recipes</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#define-inputs">Define inputs</a>
+      <a href="#validate-values">Validate values</a>
+      <a href="#subcommands">Subcommands</a>
+      <a href="#config-layering">Config layering</a>
+      <a href="#test-handlers">Test handlers</a>
+      <a href="#when-to-reach-for-something-else">Alternatives</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

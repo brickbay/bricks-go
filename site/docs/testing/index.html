@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing · bricks-go docs</title>
+<meta name="description" content="How bricks-go is tested: cli unit and behavior tests, site tests, race detection, and the CI matrix.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a class="active" href="./">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / contributing / testing</div>
+    <h1>Testing</h1>
+    <p class="lead">How bricks-go is tested: unit and behavior tests, race detection, site checks, and CI.</p>
+
+    <h2 id="run-the-tests">Run the tests</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">make</span> check              <span class="cmt"># gofmt check, go vet, go test -race ./...</span>
+<span class="cmd">go</span> test ./...             <span class="cmt"># cli tests + site tests</span>
+<span class="cmd">go</span> test -race -count=1 ./...
+<span class="cmd">go</span> test ./site/...        <span class="cmt"># site links, anchors, code blocks</span></pre></div>
+    <p><code>go test ./...</code> runs both <code>pkg/cli</code> and the site tests in
+    <code>site/</code>. The race detector is enabled in <code>make test</code> and
+    <code>make check</code>.</p>
+
+    <h2 id="what-is-covered">What is covered</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>test file</th><th>focus</th></tr>
+        <tr><td><code>pkg/cli/cli_test.go</code></td><td>parsing values, defaults and explicit empty, short forms, positionals and interspersing, usage errors, required flags, help, secrets, version, run errors, custom exit codes, context passing, invalid apps, accessors, hidden flags, validation, concurrent <code>Execute</code></td></tr>
+        <tr><td><code>pkg/cli/struct_test.go</code></td><td>struct defaults and binding, struct help, validation errors, default validation, required fields, <code>Validate()</code> cross-field checks, kebab-case names, list defaults, custom <code>Rules</code> and tag rules, tag errors, skipped fields</td></tr>
+        <tr><td><code>pkg/cli/types_test.go</code></td><td>built-in string, int, duration, and list types; <code>Timeout</code>; <code>Help</code>; rejected defaults</td></tr>
+        <tr><td><code>pkg/cli/validators_test.go</code></td><td>string, int, duration, and list validators, the <code>All</code> combinator, and defaults with CLI parsing</td></tr>
+        <tr><td><code>pkg/cli/subcommands_test.go</code></td><td>dispatch, usage errors, validation order, help, version, wiring errors, <code>Args</code> isolation, struct inputs, exit-code overrides, concurrent <code>Execute</code>, single-command compatibility</td></tr>
+        <tr><td><code>site/site_test.go</code></td><td>internal links resolve, anchors resolve, stylesheet exists, every code block has a language label, copy button, and <code>pre</code> body</td></tr>
+      </table>
+    </div>
+
+    <h2 id="ci">Continuous integration</h2>
+    <p>Two workflows guard the repo:</p>
+    <ul>
+      <li><strong><code>ci.yml</code></strong> — a test matrix on Ubuntu, macOS, and Windows runs
+      <code>gofmt</code> check, <code>go vet</code>, <code>go test -count=1 ./...</code>, and
+      <code>go build ./...</code>; a separate Ubuntu job runs
+      <code>go test -race -count=1 ./...</code>.</li>
+      <li><strong><code>pages.yml</code></strong> — runs <code>go test ./site/...</code>, assembles
+      <code>_site/</code> with <code>make site-build</code>, and deploys GitHub Pages when files
+      under <code>site/</code>, the workflow, or the Makefile change on <code>main</code>.</li>
+    </ul>
+
+    <h2 id="adding-tests">Adding tests</h2>
+    <ul>
+      <li>Put behavior tests next to the package code in <code>pkg/cli</code>. Table tests are
+      common; <code>cli_test.go</code> has helpers for running an app and capturing stdout,
+      stderr, and exit code.</li>
+      <li>When subcommand behavior changes, update the contract in
+      <code>ascii/cli/subcommands.ascii</code> first and cover it in
+      <code>subcommands_test.go</code>.</li>
+      <li>When adding built-in field types or validators, add cases to
+      <code>types_test.go</code> and <code>validators_test.go</code>.</li>
+      <li>When changing docs pages, keep the <code>site/site_test.go</code> checks green: relative
+      links, in-page anchors, stylesheet links, and code block markup.</li>
+      <li>Run <code>make check</code> before opening a pull request.</li>
+    </ul>
+
+    <div class="pager">
+      <a class="prev" href="../project-structure/"><span class="dir">previous</span>Project structure</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#run-the-tests">Run the tests</a>
+      <a href="#what-is-covered">What is covered</a>
+      <a href="#ci">Continuous integration</a>
+      <a href="#adding-tests">Adding tests</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

@@ -4,6 +4,16 @@ A CLI brick for Go apps: typed flags with set/unset tracking, subcommands, deter
 
 It has no dependencies beyond the standard library. It does not handle environment variables, config files, or precedence rules: pass `Args.Set()` (scoped by `Args.CommandPath()` when the app has subcommands) to a config merge brick so flag precedence lives in one place.
 
+Rendered docs: [Using the cli brick](https://brickbay.github.io/bricks-go/docs/cli/) · [CLI reference](https://brickbay.github.io/bricks-go/docs/reference/cli/) · [Struct inputs](https://brickbay.github.io/bricks-go/docs/reference/struct-inputs/) · [Recipes](https://brickbay.github.io/bricks-go/docs/recipes/) · [Troubleshooting](https://brickbay.github.io/bricks-go/docs/troubleshooting/) · [Subcommand contract](https://brickbay.github.io/bricks-go/docs/contracts/).
+
+Use `cli` when you want:
+
+- **Typed struct inputs** — flags, defaults, shortcuts, and usage text from a Go struct, with a code-first `Flags` API when tags are not enough.
+- **Built-in validation** — chainable rule builders, validated field types, optional `validate` tags, and cross-field `Validate()`.
+- **Nested subcommands** — per-command inputs, help, validation, and exit-code scoping under one testable entry point.
+- **CLI-only set/unset tracking** — `Provided` and `Set()` report only what the user typed so config precedence lives in one merge layer.
+- **Deterministic help and standard exit codes** — 0 ok, 1 runtime or wiring error, 2 usage with the synopsis; overridable per app.
+
 ## Install
 
 ```text

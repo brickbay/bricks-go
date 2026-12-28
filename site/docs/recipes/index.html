@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recipes · bricks-go docs</title>
+<meta name="description" content="Copy-paste starters for common cli brick workflows: typed flags, list flags, validation, subcommands, config layering, and testable handlers.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a class="active" href="./">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / recipes</div>
+    <h1>Recipes</h1>
+    <p class="lead">Copy-paste starters for common cli brick workflows.</p>
+
+    <p>Each recipe follows the same loop: define inputs, inspect <code>--help</code>, test
+    validation failures, then call <code>Execute</code> from a test. Full details live in the
+    <a href="../cli/">cli guide</a>, <a href="../reference/struct-inputs/">struct inputs reference</a>,
+    and <a href="../reference/cli/">CLI reference</a>.</p>
+
+    <h2 id="typed-server-flags">Typed server flags</h2>
+    <p>Use built-in field types for common server inputs. Tags still supply defaults, shortcuts,
+    and usage text.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type inputs struct {
+	Host    cli.Host    `cli:"host" default:"localhost" usage:"host to bind"`
+	Port    cli.Port    `cli:"port" short:"p" default:"8080" usage:"listen port"`
+	Timeout cli.Timeout `cli:"timeout" usage:"request timeout"`
+}
+
+func main() {
+	var in inputs
+	os.Exit(cli.Main(cli.App{
+		Name:    "serve",
+		Summary: "serve files over HTTP",
+		Inputs:  &amp;in,
+		Run: func(ctx context.Context, a cli.Args) error {
+			return serve(ctx, in.Host, in.Port, in.Timeout)
+		},
+	}))
+}</pre></div>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">serve</span> <span class="flag">--port</span> 0       <span class="cmt"># → usage error, exit 2</span>
+<span class="cmd">serve</span> <span class="flag">--timeout</span> 500ms <span class="cmt"># → usage error, exit 2</span>
+<span class="cmd">serve</span> <span class="flag">--help</span>          <span class="cmt"># → defaults 8080 and 30s shown</span></pre></div>
+
+    <h2 id="list-flags">Repeatable list flags</h2>
+    <p>List fields are repeatable: each occurrence appends one value. Defaults are
+    comma-separated and are replaced, not appended to, when the flag is passed.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type inputs struct {
+	Tags cli.UniqueStrings `cli:"tag" default:"core,docs" usage:"tag to apply"`
+}
+
+// serve --tag api --tag web   → []string{"api", "web"}</pre></div>
+    <p>Use <code>cli.UniqueStrings</code> to reject duplicates and
+    <code>cli.NonBlankStringList</code> to reject blank items.</p>
+
+    <h2 id="required-hidden-secret">Required, hidden, and secret flags</h2>
+    <p>Mark a flag required for a missing-flag usage error, hide a flag from help, or mark a
+    string secret so its value never appears in help or validation errors.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type inputs struct {
+	Config string `cli:"config" kind:"path" required:"true" usage:"config file"`
+	Token  string `cli:"token" kind:"secret" required:"true" usage:"api token"`
+	Debug  bool   `cli:"debug" hidden:"true" usage:"enable debug logs"`
+}</pre></div>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmt"># Missing required flag: error + synopsis, exit 2</span>
+<span class="cmd">myapp</span> <span class="flag">--token</span> tok_123
+
+<span class="cmt"># Secret values are never echoed in validation errors</span>
+<span class="cmd">myapp</span> <span class="flag">--config</span> app.yaml <span class="flag">--token</span> bad</pre></div>
+
+    <h2 id="custom-validation">Custom field types and cross-field checks</h2>
+    <p>Add <code>Rules</code> to a named type for reusable validation, and a
+    <code>Validate() error</code> method on the inputs struct for cross-field rules.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type Slug string
+
+func (Slug) Rules(r *cli.StringRules) {
+	r.Pattern(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+}
+
+type inputs struct {
+	Slug Slug `cli:"slug" required:"true" usage:"project slug"`
+	Min  int  `cli:"min" default:"1" usage:"minimum workers"`
+	Max  int  `cli:"max" default:"4" usage:"maximum workers"`
+}
+
+func (in *inputs) Validate() error {
+	if in.Max &lt; in.Min {
+		return fmt.Errorf("max must be at least min")
+	}
+	return nil
+}</pre></div>
+
+    <h2 id="subcommand-tree">A subcommand tree</h2>
+    <p>Each <code>Command</code> carries its own <code>Inputs</code>, operands, and nested
+    <code>Commands</code>. Parent inputs are bound before the child is parsed.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type rootInputs struct {
+	Store string `cli:"store" kind:"path" default:"tasks.json" usage:"task store"`
+}
+
+type addInputs struct {
+	Tags cli.UniqueStrings    `cli:"tag" usage:"tag to apply"`
+	Due  cli.PositiveDuration `cli:"due" usage:"time until due"`
+}
+
+func main() {
+	var root rootInputs
+	var add addInputs
+	os.Exit(cli.Main(cli.App{
+		Name:    "task",
+		Summary: "track tasks",
+		Inputs:  &amp;root,
+		Commands: []cli.Command{
+			{Name: "add", Summary: "add a task", Operands: "TITLE", Inputs: &amp;add, Run: runAdd},
+			{Name: "list", Summary: "list tasks", Run: runList},
+			{Name: "remote", Summary: "manage remotes", Commands: []cli.Command{
+				{Name: "add", Summary: "add a remote", Operands: "URL", Run: runRemoteAdd},
+			}},
+		},
+	}))
+}</pre></div>
+    <p>Flags belong to the node that declares them: <code>task --store x add --tag home</code>
+    works, <code>task add --store x</code> is an unknown flag.</p>
+
+    <h2 id="config-precedence">Config precedence with Set()</h2>
+    <p>The cli brick does not read env vars or config files. Pass only explicitly set flags to a
+    config merge brick and let it apply precedence.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>Run: func(ctx context.Context, a cli.Args) error {
+	// flags &gt; env &gt; file &gt; defaults
+	merged := config.Merge(env, file, a.Set())
+
+	// Scope keys by command path when the app has subcommands.
+	key := strings.Join(append(a.CommandPath(), "port"), ".")
+	return run(ctx, merged, key)
+}</pre></div>
+    <p>Use <code>a.Provided("port")</code> when a boolean answer is enough. Defaults never appear
+    in <code>Set()</code>; explicit empty values stay visible.</p>
+
+    <h2 id="testable-handlers">Testable handlers</h2>
+    <p>Use <code>Execute</code> instead of <code>Main</code> in tests. It takes argv without the
+    program name, writes to <code>Stdout</code> and <code>Stderr</code>, and returns the exit code.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>func TestHello(t *testing.T) {
+	var out, errOut bytes.Buffer
+	var in inputs
+	app := cli.App{
+		Name:   "hello",
+		Stdout: &amp;out,
+		Stderr: &amp;errOut,
+		Inputs: &amp;in,
+		Run: func(ctx context.Context, a cli.Args) error {
+			fmt.Fprintf(&amp;out, "Hello, %s!\n", in.Name)
+			return nil
+		},
+	}
+
+	if code := app.Execute(context.Background(), []string{"--name", "Ada"}); code != 0 {
+		t.Fatalf("exit code = %d, want 0", code)
+	}
+	if out.String() != "Hello, Ada!\n" {
+		t.Fatalf("stdout = %q", out.String())
+	}
+}</pre></div>
+    <p>Return <code>cli.Usagef(...)</code> from a handler to make a domain check a usage error
+    (exit 2 with the synopsis). Set <code>App.ExitCodes</code> to override 0/1/2 per app; any zero
+    field falls back to the standard value.</p>
+
+    <h2 id="help-and-version">Help and version</h2>
+    <p>Set <code>Version</code> to enable <code>--version</code>. Help is generated from the same
+    definitions in definition order; hidden flags parse but are omitted from help.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>app := cli.App{
+	Name:    "task",
+	Summary: "track tasks",
+	Version: "1.0.0",
+	// ...
+}
+// task --version  → task 1.0.0
+// task --help     → synopsis, commands (if any), flags</pre></div>
+
+    <div class="pager">
+      <a class="prev" href="../cli/"><span class="dir">previous</span>Using the cli brick</a>
+      <a class="next" href="../troubleshooting/"><span class="dir">next</span>Troubleshooting</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#typed-server-flags">Typed server flags</a>
+      <a href="#list-flags">Repeatable list flags</a>
+      <a href="#required-hidden-secret">Required, hidden, secret</a>
+      <a href="#custom-validation">Custom validation</a>
+      <a href="#subcommand-tree">Subcommand tree</a>
+      <a href="#config-precedence">Config precedence</a>
+      <a href="#testable-handlers">Testable handlers</a>
+      <a href="#help-and-version">Help and version</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

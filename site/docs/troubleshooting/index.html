@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Troubleshooting · bricks-go docs</title>
+<meta name="description" content="Common cli brick failure modes and how to fix them: wiring errors, usage errors, help and version, config precedence, and test pitfalls.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a class="active" href="./">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / troubleshooting</div>
+    <h1>Troubleshooting</h1>
+    <p class="lead">Common failure modes and how to fix them.</p>
+
+    <h2 id="read-the-error">Read the error class first</h2>
+    <p>Every failure falls into one of three buckets:</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>what you see</th><th>exit</th><th>meaning</th></tr>
+        <tr><td><code>error: invalid app: ...</code></td><td>1</td><td>app wiring problem found before or during argument parsing</td></tr>
+        <tr><td><code>error: ...</code> plus the usage synopsis</td><td>2</td><td>usage error from the command line (or a handler's <code>cli.Usagef</code>)</td></tr>
+        <tr><td><code>error: &lt;message&gt;</code> only</td><td>1</td><td>runtime error returned by <code>Run</code></td></tr>
+      </table>
+    </div>
+    <p>Wire errors never reach <code>Run</code>. Usage errors always include the failing node's
+    synopsis. Runtime errors include only your message.</p>
+
+    <h2 id="wiring-errors">Wiring errors</h2>
+    <p>Wiring errors name the command path, for example
+    <code>error: invalid app: task remote add: ...</code>. Check these first:</p>
+    <ul>
+      <li><strong>Unsupported field</strong> — struct input fields must be <code>string</code>,
+      <code>bool</code>, <code>int</code>, <code>time.Duration</code>, or <code>[]string</code>
+      (or a named type based on one). Use <code>cli:"-"</code> to skip a field.</li>
+      <li><strong>Inputs and Flags together</strong> — set <code>Inputs</code> or <code>Flags</code>
+      on a node, never both.</li>
+      <li><strong>Duplicate flag names</strong> — two fields or flags on the same node resolve to
+      the same long or short name.</li>
+      <li><strong>Reserved names</strong> — <code>help</code> and <code>-h</code> are reserved on
+      every node; <code>version</code> is reserved on the root when <code>App.Version</code> is
+      set.</li>
+      <li><strong>Wrong <code>Rules</code> kind</strong> — a <code>StringRules</code> method on an
+      <code>int</code> field, or any other Rules method that does not match the field kind.</li>
+      <li><strong>Bad default or tag</strong> — defaults are validated at wiring; unknown
+      <code>validate</code> rules, bad regex patterns, and invalid tags fail here too.</li>
+      <li><strong>Invalid command tree</strong> — duplicate sibling names, invalid command names,
+      a leaf without <code>Run</code>, a branch with <code>Operands</code>, or a hidden command
+      that collides with a sibling.</li>
+    </ul>
+    <p>See <a href="../reference/struct-inputs/">Struct inputs</a> for the allowed fields, tags,
+    and rules.</p>
+
+    <h2 id="usage-errors">Usage errors</h2>
+    <div class="table-wrap">
+        <table>
+          <tr><th>message</th><th>cause</th></tr>
+          <tr><td><code>unknown flag --foo</code></td><td>flag not declared on the visited node; remember flags are node-scoped, not inherited</td></tr>
+          <tr><td><code>flag --name requires a value</code></td><td>a value flag was the last token; pass <code>--name=value</code> or a following token</td></tr>
+          <tr><td><code>invalid value ... for --name: ...</code></td><td>type parsing or validation failed; secret values are never echoed</td></tr>
+          <tr><td><code>missing required flag --config</code></td><td>a <code>required</code> flag was not provided</td></tr>
+          <tr><td><code>unknown command "bogus"</code></td><td>the first positional token at a branch did not match a child name</td></tr>
+          <tr><td><code>missing command</code></td><td>a branch node with no <code>Run</code> was invoked without a child</td></tr>
+        </table>
+    </div>
+    <p>From a handler, return <code>cli.Usagef(...)</code> to turn a domain check into a usage
+    error with exit code 2 and the current node's synopsis. A normal <code>error</code> is a
+    runtime error with exit code 1.</p>
+
+    <h2 id="help-and-version">Help and version</h2>
+    <ul>
+      <li><code>-h</code> and <code>--help</code> print help for the node being parsed and exit 0;
+      they short-circuit tokens that follow.</li>
+      <li><code>--version</code> only works at the root before any command name. After a command
+      name it is an ordinary flag name, so a child may define its own <code>version</code> flag.</li>
+      <li>Hidden flags parse normally but never appear in usage or help. Hidden commands run but
+      are omitted from the parent's <code>commands:</code> listing.</li>
+      <li>Defaults are shown in help only for non-zero, non-secret values; secret values are never
+      printed.</li>
+    </ul>
+
+    <h2 id="config-precedence">Config precedence looks wrong</h2>
+    <ul>
+      <li>A defaulted flag is not provided: <code>a.Provided("port")</code> is false and
+      <code>a.Set()</code> omits it.</li>
+      <li>An explicit empty value (<code>--name ""</code> or <code>--name=</code>) is provided and
+      appears in <code>Set()</code>.</li>
+      <li><code>Set()</code> on a subcommand contains only that command's flags. Pair it with
+      <code>a.CommandPath()</code> when merging.</li>
+      <li>Parent flags must appear before the child command name; child flags cannot appear before
+      it.</li>
+    </ul>
+
+    <h2 id="tests">Tests behave unexpectedly</h2>
+    <ul>
+      <li>Use <code>app.Execute(ctx, argv)</code> in tests, not <code>cli.Main</code>. Execute uses
+      the caller's context and returns the exit code without calling <code>os.Exit</code>.</li>
+      <li>Set <code>App.Stdout</code> and <code>App.Stderr</code> to buffers so output assertions
+      are stable.</li>
+      <li>Do not share <code>Inputs</code> structs or output writers across concurrent
+      <code>Execute</code> calls; the brick is safe, per-invocation state is not your concern.</li>
+      <li><code>App.ExitCodes</code> resolves per field: zero fields fall back to 0/1/2, so
+      <code>cli.ExitCodes{Usage: 3}</code> keeps 0 and 1.</li>
+      <li>Context cancellation and signals are wired by <code>cli.Main</code>; tests that need
+      cancellation should pass a context to <code>Execute</code>.</li>
+    </ul>
+
+    <div class="pager">
+      <a class="prev" href="../recipes/"><span class="dir">previous</span>Recipes</a>
+      <a class="next" href="../reference/cli/"><span class="dir">next</span>CLI reference</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#read-the-error">Read the error class first</a>
+      <a href="#wiring-errors">Wiring errors</a>
+      <a href="#usage-errors">Usage errors</a>
+      <a href="#help-and-version">Help and version</a>
+      <a href="#config-precedence">Config precedence</a>
+      <a href="#tests">Tests</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

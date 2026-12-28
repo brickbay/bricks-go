@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Subcommand contract · bricks-go docs</title>
+<meta name="description" content="The accepted behavior contract for subcommand support in the cli brick, recorded in ascii/cli/subcommands.ascii.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a class="active" href="./">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / reference / subcommands</div>
+    <h1>Subcommand contract</h1>
+    <p class="lead">The accepted behavior contract for subcommand support inside the
+    <code>cli</code> brick. The canonical source is
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/cli/subcommands.ascii">ascii/cli/subcommands.ascii</a>.</p>
+
+    <h2 id="what-it-covers">What it covers</h2>
+    <p>The contract records the decisions made for command trees in <code>pkg/cli</code> and the
+    requirements implemented against them. The existing single-command contract stays as
+    documented in the <a href="../cli/">cli guide</a> and <a href="../reference/cli/">CLI reference</a>; this contract only specifies what
+    changes when an app declares subcommands.</p>
+    <ul>
+      <li>Command selection by exact name, with unlimited nesting through
+      <code>App.Commands</code> and <code>Command.Commands</code>.</li>
+      <li>Flags scoped to the node that declares them, with no persistent or inherited flags.</li>
+      <li>Per-node parsing, required-flag checks, validation, inputs binding, and cross-field
+      validation before a child is parsed.</li>
+      <li>Handler <code>Args</code> limited to its own node, plus
+      <code>Args.CommandPath()</code> for scoping config merges.</li>
+      <li>Per-node help with full-path synopsis, ordered command listing, and definition-order
+      flags.</li>
+      <li>Root-level <code>--version</code> before any command name.</li>
+      <li>Exit codes resolved once from the app and applied to every node.</li>
+      <li>Whole-tree wiring validation before parsing, with errors naming the command path.</li>
+    </ul>
+
+    <h2 id="out-of-scope">Out of scope by decision</h2>
+    <p>These are deliberate non-goals, not omissions:</p>
+    <ul>
+      <li>persistent or inherited flags</li>
+      <li>command aliases</li>
+      <li>prefix matching</li>
+      <li>typo suggestions</li>
+      <li>a built-in <code>help</code> subcommand</li>
+      <li>per-command exit codes</li>
+      <li>shell completion</li>
+      <li>environment or config layering</li>
+    </ul>
+
+    <div class="callout tip">
+      <b>Contract and tests</b>
+      <p>Behavior is pinned by <code>pkg/cli/subcommands_test.go</code>. Read the full contract
+      in <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/cli/subcommands.ascii">ascii/cli/subcommands.ascii</a>;
+      the module opens with the accepted requirements and closes with the decisions and their
+      outcomes.</p>
+    </div>
+
+    <h2 id="example">Contract header</h2>
+    <div class="code" data-lang="text"><span class="lang">text</span><button class="copy">copy</button><pre>module cli.subcommands
+
+# Accepted contract for subcommand support inside the cli brick. The decisions
+# that were open during ideation are recorded as requirements below and listed
+# with their outcome at the end of this file.
+#
+# Out of scope by decision, not by omission: persistent or inherited flags,
+# command aliases, prefix matching, typo suggestions, a built-in help
+# subcommand, per-command exit codes, shell completion, and environment or
+# config layering.</pre></div>
+
+    <div class="pager">
+      <a class="prev" href="../reference/struct-inputs/"><span class="dir">previous</span>Struct inputs</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#what-it-covers">What it covers</a>
+      <a href="#out-of-scope">Out of scope</a>
+      <a href="#example">Contract header</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

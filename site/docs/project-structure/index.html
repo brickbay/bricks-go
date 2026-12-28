@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project structure · bricks-go docs</title>
+<meta name="description" content="Where the code lives in the bricks-go repository and which package file to start with for each concern.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a class="active" href="./">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / contributing / project structure</div>
+    <h1>Project structure</h1>
+    <p class="lead">Where the code lives in the bricks-go repository.</p>
+
+    <p>A map of the repository for contributors. File-level details age fast; use this as a
+    starting point and open the actual source for specifics.</p>
+    <div class="code" data-lang="text"><span class="lang">text</span><button class="copy">copy</button><pre>bricks-go/
+├── .github/workflows/
+│   ├── ci.yml                  # format, vet, test, build on Ubuntu/macOS/Windows + race job
+│   └── pages.yml               # test site, assemble _site, deploy GitHub Pages on main
+├── site/                       # static GitHub Pages site (HTML, CSS, JS, no framework)
+│   ├── index.html
+│   ├── assets/                 # site.css, docs.js, mark.svg
+│   ├── docs/                   # one directory per docs page
+│   └── site_test.go            # links, anchors, stylesheet, code-block tests
+├── ascii/
+│   └── cli/subcommands.ascii   # accepted subcommand behavior contract
+├── pkg/cli/                    # the cli brick
+│   ├── args.go                 # Args accessors, Provided, Set, Positional, CommandPath
+│   ├── cli.go                  # App, ExitCodes, UsageError/Usagef, Main, Execute
+│   ├── command.go              # Command, command tree build and wiring validation
+│   ├── flag.go                 # Flag definitions, options, constructors
+│   ├── parse.go                # argv parsing for one node
+│   ├── rules.go                # chainable String/Int/Duration/StringList rule builders
+│   ├── struct.go               # struct inputs, tags, field binding, Rules methods
+│   ├── types.go                # built-in validated field types
+│   ├── usage.go                # synopsis and help text rendering
+│   ├── validators.go           # exported low-level rule functions
+│   ├── *_test.go               # unit, behavior, and concurrency tests
+│   ├── README.md               # brick guide and comparison
+│   └── brick.json              # metadata, capabilities, failure modes
+├── examples/
+│   ├── hello/main.go           # single-command example
+│   └── subcommands/main.go     # nested command-tree example
+├── Makefile                    # build, test, vet, fmt, check, site targets
+├── go.mod                      # module github.com/brickbay/bricks-go
+└── README.md</pre></div>
+
+    <h2 id="where-to-look">Where to look for specific concerns</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>concern</th><th>start here</th></tr>
+        <tr><td>CLI entry points, exit codes, <code>Usagef</code></td><td><code>pkg/cli/cli.go</code></td></tr>
+        <tr><td>Flag parsing and token rules</td><td><code>pkg/cli/parse.go</code></td></tr>
+        <tr><td>Flag definitions, options, constructors</td><td><code>pkg/cli/flag.go</code></td></tr>
+        <tr><td>Struct inputs, tags, field binding</td><td><code>pkg/cli/struct.go</code></td></tr>
+        <tr><td>Args accessors, <code>Provided</code>, <code>Set</code></td><td><code>pkg/cli/args.go</code></td></tr>
+        <tr><td>Command tree wiring and validation</td><td><code>pkg/cli/command.go</code></td></tr>
+        <tr><td>Help text and synopsis rendering</td><td><code>pkg/cli/usage.go</code></td></tr>
+        <tr><td>Validation rules and rule builders</td><td><code>pkg/cli/validators.go</code>, <code>pkg/cli/rules.go</code></td></tr>
+        <tr><td>Built-in validated field types</td><td><code>pkg/cli/types.go</code></td></tr>
+        <tr><td>Subcommand behavior contract</td><td><code>ascii/cli/subcommands.ascii</code></td></tr>
+        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code></td></tr>
+        <tr><td>User-facing docs source</td><td><code>README.md</code>, <code>pkg/cli/README.md</code>, <code>site/</code></td></tr>
+        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code></td></tr>
+        <tr><td>Tests</td><td><code>pkg/cli/*_test.go</code>, <code>site/site_test.go</code></td></tr>
+        <tr><td>CI and Pages workflows</td><td><code>.github/workflows/ci.yml</code>, <code>.github/workflows/pages.yml</code></td></tr>
+      </table>
+    </div>
+
+    <h2 id="see-also">See also</h2>
+    <ul>
+      <li><a href="../concepts/">Concepts</a> — the brick, contract, and CLI pipeline mental model.</li>
+      <li><a href="../reference/cli/">CLI reference</a> — parsing, help, exit codes, and lifecycle.</li>
+      <li><a href="../testing/">Testing</a> — how the suite and CI cover the brick.</li>
+    </ul>
+
+    <div class="pager">
+      <a class="prev" href="../contributing/"><span class="dir">previous</span>Get involved</a>
+      <a class="next" href="../testing/"><span class="dir">next</span>Testing</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#where-to-look">Where to look</a>
+      <a href="#see-also">See also</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

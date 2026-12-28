@@ -1,10 +1,33 @@
 # bricks-go
 
 [![CI](https://github.com/brickbay/bricks-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brickbay/bricks-go/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/docs-brickbay.github.io-blue)](https://brickbay.github.io/bricks-go/)
 
-Reusable Go bricks for building apps.
+Reusable Go bricks for building apps. Each brick is a small, dependency-light Go package behind one seam, with a manifest and its own tests. Bricks compose by wiring at the app level; they do not import each other.
 
-Each brick is a small, dependency-light Go package behind one seam, with a manifest and its own tests. Bricks compose by wiring at the app level; they do not import each other.
+```bash
+# Typed flags from a struct, with defaults and validation
+go run ./examples/hello --name Ada   # → Hello, Ada!
+
+# Deterministic help built from the same definitions
+go run ./examples/hello --help       # → usage, flags, defaults
+
+# Usage errors print the error and synopsis, exit 2
+go run ./examples/hello --bogus      # → error: unknown flag --bogus
+```
+
+Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/bricks-go/)**:
+
+- [Quickstart](https://brickbay.github.io/bricks-go/docs/quickstart/) — install the brick and run your first typed command
+- [Why bricks-go?](https://brickbay.github.io/bricks-go/docs/why/) — where it fits and what it doesn't try to be
+- [Concepts](https://brickbay.github.io/bricks-go/docs/concepts/) — bricks, seams, contracts, and the CLI pipeline
+- [Using the cli brick](https://brickbay.github.io/bricks-go/docs/cli/) — struct inputs, validation, subcommands, config layering
+- [Recipes](https://brickbay.github.io/bricks-go/docs/recipes/) — copy-paste starters for common workflows
+- [Troubleshooting](https://brickbay.github.io/bricks-go/docs/troubleshooting/) — common failure modes and fixes
+- [CLI reference](https://brickbay.github.io/bricks-go/docs/reference/cli/) — parsing rules, help, exit codes, lifecycle
+- [Struct inputs](https://brickbay.github.io/bricks-go/docs/reference/struct-inputs/) — tags, field kinds, built-in types, rule builders
+- [Subcommand contract](https://brickbay.github.io/bricks-go/docs/contracts/) — accepted behavior for command trees
+- [Contributing](https://brickbay.github.io/bricks-go/docs/contributing/) — project structure, testing, and local development
 
 ## Bricks
 
@@ -20,14 +43,71 @@ Each brick keeps its documentation and metadata next to its code: `pkg/cli/READM
 go get github.com/brickbay/bricks-go/pkg/cli
 ```
 
+The module requires Go 1.24 or newer. Bricks are imported per package and have no dependencies beyond the standard library.
+
+## Quick start
+
+```go
+type inputs struct {
+	Name   cli.Name `cli:"name" short:"n" default:"world" usage:"name to greet"`
+	Config string   `cli:"config" kind:"path" usage:"config file"`
+}
+
+func main() {
+	var in inputs
+	os.Exit(cli.Main(cli.App{
+		Name:     "hello",
+		Summary:  "greet someone",
+		Version:  "1.0.0",
+		Operands: "NAME",
+		Inputs:   &in,
+		Run: func(ctx context.Context, a cli.Args) error {
+			name := string(in.Name)
+			if operands := a.Positional(); len(operands) > 0 {
+				name = operands[0]
+			}
+			fmt.Printf("Hello, %s!\n", name)
+			return nil
+		},
+	}))
+}
+```
+
+Runnable copies live in [`examples/hello`](examples/hello) (single command) and [`examples/subcommands`](examples/subcommands) (command tree).
+
+## Features
+
+- **Typed flags, no dependencies** — define flags with struct tags or the code-first `Flags` API; `cli` uses only the standard library.
+- **Built-in validation** — chainable rule builders, validated field types (`Name`, `Port`, `Timeout`, `Slug`, `Host`, and more), optional `validate` tags, and cross-field `Validate()`.
+- **Subcommands in the same brick** — nested command trees with per-command inputs, help, validation, and exit-code scoping.
+- **CLI-only set/unset tracking** — `Args.Provided` and `Args.Set()` report only what the user typed so a config merge brick can layer flags > env > file > defaults.
+- **Standard exit codes** — 0 ok, 1 runtime or wiring error, 2 usage with the synopsis; overridable per app.
+- **Testable end to end** — `Execute(ctx, argv)` returns the exit code with injectable stdout and stderr and never calls `os.Exit`.
+- **Documented failure modes** — `brick.json` declares capabilities, concurrency, when to use the brick, and how it fails.
+
+## Development
+
+```bash
+make check       # gofmt check, go vet, go test -race
+make test
+make build       # builds examples to bin/hello and bin/subcommands
+make fmt
+make clean
+
+make site-build  # assemble the static site into _site/
+make site-serve  # assemble and serve _site/ locally on port 8080 (PORT=8081 to override)
+```
+
 ## Layout
 
 ```text
 bricks-go/
   .github/
-    workflows/ci.yml CI matrix and race tests
+    workflows/ci.yml     CI matrix and race tests
+    workflows/pages.yml  GitHub Pages static site test and deploy
   go.mod            module github.com/brickbay/bricks-go
-  Makefile          build, test, vet, fmt, check
+  Makefile          build, test, vet, fmt, check, site
+  site/             static GitHub Pages site (HTML, CSS, JS)
   ascii/
     cli/
       subcommands.ascii subcommand behavior contract
@@ -43,13 +123,3 @@ Go does not require `pkg/`; this repo follows the hangarbay project layout. Bina
 ## Adding a brick
 
 Add `pkg/<name>/` with the package, tests, `README.md`, and `brick.json`, then list it in the table above. A brick may depend on the standard library and shared port modules; it must not import another brick or an app.
-
-## Development
-
-```text
-make check    # gofmt check, go vet, go test -race
-make test
-make build    # builds examples to bin/hello and bin/subcommands
-make fmt
-make clean
-```

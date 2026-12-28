@@ -1,6 +1,7 @@
 GO ?= go
+PORT ?= 8080
 
-.PHONY: all build test vet fmt fmt-check check clean
+.PHONY: all build test vet fmt fmt-check check clean site site-build site-serve site-test
 
 all: check
 
@@ -23,4 +24,18 @@ fmt-check:
 check: fmt-check vet test
 
 clean:
-	rm -rf bin
+	rm -rf bin _site
+
+site-build:
+	rm -rf _site
+	mkdir -p _site
+	cp -R site/. _site/
+	rm -f _site/site_test.go
+
+site-serve: site-build
+	python3 -m http.server $(PORT) --directory _site
+
+site: site-serve
+
+site-test:
+	$(GO) test ./site/...

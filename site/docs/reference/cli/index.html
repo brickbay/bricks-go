@@ -1,0 +1,421 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI reference · bricks-go docs</title>
+<meta name="description" content="The cli brick for Go: typed flags from struct inputs or code, validation, subcommands, set/unset tracking, deterministic help, and standard exit codes.">
+<link rel="icon" type="image/svg+xml" href="../../../assets/mark.svg">
+<link rel="stylesheet" href="../../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../../index.html"><img class="mark" src="../../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../../index.html" class="active">docs</a>
+      <a href="../../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../../index.html">Introduction</a>
+      <a href="../../why/">Why bricks-go?</a>
+      <a href="../../quickstart/">Quickstart</a>
+      <a href="../../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../../cli/">Using the cli brick</a>
+      <a href="../../recipes/">Recipes</a>
+      <a href="../../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a class="active" href="./">CLI reference</a>
+      <a href="../struct-inputs/">Struct inputs</a>
+      <a href="../../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../../contributing/">Get involved</a>
+      <a href="../../project-structure/">Project structure</a>
+      <a href="../../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../../index.html">docs</a> / reference / cli</div>
+    <h1>CLI reference</h1>
+    <p class="lead">The complete behavior reference for the cli brick: parsing, struct inputs,
+    validation, subcommands, help, exit codes, and lifecycle.</p>
+
+    <p>It has no dependencies beyond the standard library. It does not handle environment
+    variables, config files, or precedence rules: pass <code>Args.Set()</code> (scoped by
+    <code>Args.CommandPath()</code> when the app has subcommands) to a config merge brick so flag
+    precedence lives in one place.</p>
+
+    <h2 id="quick-start">Quick start</h2>
+    <p>A runnable copy lives in
+    <a href="https://github.com/brickbay/bricks-go/tree/main/examples/hello">examples/hello</a>;
+    <a href="https://github.com/brickbay/bricks-go/tree/main/examples/subcommands">examples/subcommands</a>
+    shows a command tree.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/brickbay/bricks-go/pkg/cli"
+)
+
+type inputs struct {
+	Name   cli.Name   `cli:"name" short:"n" default:"world" usage:"name to greet"`
+	Config string     `cli:"config" kind:"path" usage:"config file"`
+}
+
+func main() {
+	var in inputs
+	os.Exit(cli.Main(cli.App{
+		Name:     "hello",
+		Summary:  "greet someone",
+		Version:  "1.0.0",
+		Operands: "NAME",
+		Inputs:   &amp;in,
+		Run: func(ctx context.Context, a cli.Args) error {
+			name := string(in.Name)
+			if operands := a.Positional(); len(operands) &gt; 0 {
+				name = operands[0]
+			}
+			fmt.Printf("Hello, %s!\n", name)
+			return nil
+		},
+	}))
+}</pre></div>
+
+    <h2 id="parsing">Parsing</h2>
+    <ul>
+      <li>Long flags accept <code>--name value</code> and <code>--name=value</code>.</li>
+      <li>Short flags accept <code>-n value</code>, <code>-n=value</code>, and <code>-nvalue</code>.</li>
+      <li>Boolean flags never consume the next token. Use <code>--verbose</code>,
+      <code>--verbose=false</code>, or <code>-q=false</code>.</li>
+      <li>Boolean short flags cluster, for example <code>-qv</code>; a trailing value flag takes
+      the rest of the cluster (<code>-qvc2</code>).</li>
+      <li>At a leaf node, <code>--</code> ends flag parsing and everything after it is positional;
+      <code>-</code> is positional.</li>
+      <li>At a leaf node, flags and operands may be interspersed.</li>
+      <li>Values may start with <code>-</code>; the token after a value flag is always taken as
+      its value.</li>
+    </ul>
+
+    <h2 id="struct-inputs">Struct inputs</h2>
+    <p>Set <code>App.Inputs</code> to a pointer to a struct. Exported fields become flags and are
+    populated before <code>Run</code>; <code>cli:"-"</code> skips a field. Field names default to
+    kebab-case (<code>MaxRetries</code> becomes <code>--max-retries</code>). Each
+    <code>Command</code> has its own <code>Inputs</code>, used the same way when that command is
+    parsed.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type Count int
+
+func (Count) Default() string { return "1" }
+func (Count) Rules(r *cli.IntRules) {
+	r.Range(1, 10)
+}
+
+type TagList []string
+
+func (TagList) Rules(r *cli.StringListRules) {
+	r.MinItems(1).Each(cli.Alphanumeric()).Unique()
+}
+
+type Token string
+
+func (Token) Rules(r *cli.StringRules) {
+	r.Prefix("tok_").MinLen(8)
+}
+
+type Inputs struct {
+	Name  cli.Name `cli:"name" short:"n" default:"world" usage:"name to greet"`
+	Count Count    `cli:"count" short:"c" usage:"repeat count"`
+	Tags  TagList  `cli:"tag" usage:"tag to apply"`
+	Token Token    `cli:"token" kind:"secret" usage:"api token"`
+}</pre></div>
+    <ul>
+      <li>Field types map to flags by underlying kind: <code>string</code> (use
+      <code>kind:"path"</code> or <code>kind:"secret"</code>), <code>bool</code>,
+      <code>int</code>, <code>time.Duration</code>, and <code>[]string</code>. Named types work;
+      a named duration type is recognized when it implements <code>Rules(*cli.DurationRules)</code>.</li>
+      <li><code>Default() string</code> supplies the default when there is no
+      <code>default</code> tag; the tag wins if both exist.</li>
+      <li><code>Rules(*cli.StringRules)</code>, <code>Rules(*cli.IntRules)</code>,
+      <code>Rules(*cli.DurationRules)</code>, and <code>Rules(*cli.StringListRules)</code> add
+      chainable validators. A <code>Rules</code> method for the wrong kind is an app wiring error.</li>
+      <li>Rules compile to the same validators as the low-level API, so messages read
+      <code>invalid value ... for --flag: ...</code>.</li>
+    </ul>
+
+    <h3 id="tag-metadata">Tag metadata</h3>
+    <ul>
+      <li><code>cli:"name"</code> sets the flag name; omit for kebab-case; <code>cli:"-"</code>
+      skips the field.</li>
+      <li><code>short:"n"</code>, <code>kind:"path|secret"</code>, <code>default:"..."</code>,
+      <code>usage:"..."</code> (or <code>help</code>), <code>placeholder:"FILE"</code>,
+      <code>hidden:"true"</code>, <code>required:"true"</code>.</li>
+      <li>Optional <code>validate:"..."</code> tag rules: <code>required</code>,
+      <code>nonempty</code>, <code>alphanumeric</code>, <code>minlen=N</code>,
+      <code>maxlen=N</code>, <code>match=REGEX</code>, <code>oneof=A|B</code>,
+      <code>prefix=...</code>, <code>min=N</code>, <code>max=N</code>, <code>range=A..B</code>,
+      <code>minitems=N</code>, <code>maxitems=N</code>, <code>each=RULE</code>,
+      <code>unique</code>.</li>
+      <li>Tag, type, or builder problems are reported as <code>error: invalid app: ...</code>
+      before parsing.</li>
+      <li>If the struct has a <code>Validate() error</code> method, it runs after binding when that
+      node is parsed and its error is a usage error (exit 2 with the synopsis).</li>
+      <li><code>Inputs</code> replaces <code>Flags</code>; set one or the other, not both.</li>
+    </ul>
+
+    <h3 id="built-in-types">Built-in field types</h3>
+    <p>These named types ship with the brick and can be dropped straight into an inputs struct.
+    Built-ins compose with tags: defaults, shortcuts, and usage come from the struct tags, while
+    validation comes from the type.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>type</th><th>rule</th></tr>
+        <tr><td><code>NonEmptyString</code></td><td>at least one character</td></tr>
+        <tr><td><code>NonBlankString</code></td><td>not empty and not whitespace-only</td></tr>
+        <tr><td><code>AlphanumericString</code></td><td>letters and digits only</td></tr>
+        <tr><td><code>AlphaString</code></td><td>letters only</td></tr>
+        <tr><td><code>NumericString</code></td><td>digits only</td></tr>
+        <tr><td><code>Slug</code></td><td>lowercase letters/digits separated by single hyphens</td></tr>
+        <tr><td><code>Identifier</code></td><td>starts with letter or underscore, then letters, digits, <code>_</code>, <code>-</code></td></tr>
+        <tr><td><code>PositiveInt</code></td><td>at least 1</td></tr>
+        <tr><td><code>NonNegativeInt</code></td><td>at least 0</td></tr>
+        <tr><td><code>Port</code></td><td>1 to 65535</td></tr>
+        <tr><td><code>Percent</code></td><td>0 to 100</td></tr>
+        <tr><td><code>PositiveDuration</code></td><td>at least 1ns</td></tr>
+        <tr><td><code>NonBlankStringList</code></td><td>at least one item, no blank items</td></tr>
+        <tr><td><code>UniqueStrings</code></td><td>no duplicate items</td></tr>
+        <tr><td><code>Name</code></td><td>non-blank, at most 64 characters</td></tr>
+        <tr><td><code>Timeout</code></td><td>duration, default <code>30s</code>, at least 1s</td></tr>
+        <tr><td><code>Host</code></td><td>non-blank, no whitespace, at most 253 characters</td></tr>
+        <tr><td><code>Help</code></td><td>boolean flag type for an app-defined toggle</td></tr>
+      </table>
+    </div>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type Inputs struct {
+	Name    cli.Name               `cli:"name" short:"n" default:"world" usage:"name to greet"`
+	Port    cli.Port               `cli:"port" default:"8080" usage:"listen port"`
+	Timeout cli.Timeout            `cli:"timeout" usage:"request timeout"`
+	Host    cli.Host               `cli:"host" default:"localhost" usage:"host to bind"`
+	Tags    cli.NonBlankStringList `cli:"tag" usage:"tag to apply"`
+	Count   cli.PositiveInt        `cli:"count" default:"1" usage:"repeat count"`
+}</pre></div>
+
+    <h2 id="types-and-options">Types and options</h2>
+    <p><code>Flags</code> is the lower-level API for definitions built in code; set it when tags
+    are not enough (and never together with <code>Inputs</code>).</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>constructor</th><th>value</th></tr>
+        <tr><td><code>Bool(name, usage)</code></td><td><code>bool</code></td></tr>
+        <tr><td><code>String(name, usage)</code></td><td><code>string</code></td></tr>
+        <tr><td><code>Path(name, usage)</code></td><td><code>string</code>, default placeholder <code>FILE</code></td></tr>
+        <tr><td><code>Secret(name, usage)</code></td><td><code>string</code>, never printed by usage or help</td></tr>
+        <tr><td><code>Int(name, usage)</code></td><td><code>int</code></td></tr>
+        <tr><td><code>Duration(name, usage)</code></td><td><code>time.Duration</code></td></tr>
+        <tr><td><code>StringList(name, usage)</code></td><td><code>[]string</code>, repeatable</td></tr>
+      </table>
+    </div>
+    <p>Options: <code>Short("n")</code>, <code>Default(value)</code>,
+    <code>Placeholder("TEXT")</code>, <code>Required()</code>, <code>Hidden()</code>.
+    String-list defaults are comma-separated. A default is replaced, not appended to, when the
+    flag is passed.</p>
+
+    <h2 id="set-versus-unset">Set versus unset</h2>
+    <ul>
+      <li><code>a.Provided(name)</code> is true only when the flag appeared on the command line.</li>
+      <li>An explicit empty value (<code>--name ""</code> or <code>--name=</code>) is provided;
+      a defaulted flag is not.</li>
+      <li><code>a.Set()</code> returns a map of only the explicitly passed flags, formatted as
+      strings (string lists joined with commas). On a subcommand it contains only that command's
+      flags; pair it with <code>a.CommandPath()</code> to scope the merge.</li>
+      <li>Accessors panic on an unknown flag or a mismatched type; that is app wiring, not user
+      input.</li>
+    </ul>
+
+    <h2 id="validation">Validation</h2>
+    <ul>
+      <li>Rules stop at the first failure and use concise messages such as
+      <code>must be alphanumeric</code>, <code>must be at least 3 characters</code>, and
+      <code>item 2 ("bad!"): must be alphanumeric</code>.</li>
+      <li>Defaults are validated when the app is wired; a bad default reports
+      <code>error: invalid app: ...</code> and exits 1.</li>
+      <li>Values passed on the command line are validated after parsing. Failures are usage
+      errors with exit code 2 and the synopsis:
+      <code>error: invalid value "Ada!" for --name: must be alphanumeric</code>.</li>
+      <li>Secret values are never echoed: <code>error: invalid value for --token: must start with "tok_"</code>.</li>
+      <li>Optional <code>validate:"..."</code> tag rules and <code>Custom(func(T) error)</code>
+      cover one-off checks. Struct <code>Validate() error</code> covers cross-field rules.</li>
+      <li>Rule builders expose <code>StringRules</code>, <code>IntRules</code>,
+      <code>DurationRules</code>, and <code>StringListRules</code>; the low-level
+      <code>Flags</code> API attaches rules with <code>cli.Validate</code>.</li>
+    </ul>
+
+    <h2 id="subcommands">Subcommands</h2>
+    <p>Set <code>App.Commands</code> to make the app a command tree. Each
+    <code>cli.Command</code> carries the same per-command fields as <code>App</code>
+    (<code>Summary</code>, <code>Operands</code>, <code>Flags</code>, <code>Inputs</code>,
+    <code>Run</code>) and may declare its own <code>Commands</code>, so nesting is unlimited.</p>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre>$ task --store /tmp/tasks.json add "buy milk" --tag home --due 1h
+added "buy milk" to /tmp/tasks.json (tags [home], due in 1h0m0s)
+$ task --store /tmp/tasks.json list --limit 5
+listing at most 5 tasks from /tmp/tasks.json (all=false)
+$ task remote add git@host:org/repo.git
+remote git@host:org/repo.git added
+$ task --help
+task - track tasks
+
+usage: task [--store FILE] COMMAND
+
+commands:
+  add     add a task
+  list    list tasks
+  remote  manage remotes
+
+flags:
+      --store FILE  task store (default "tasks.json")
+  -h, --help        show this help
+      --version     print version
+$ task bogus
+error: unknown command "bogus"
+usage: task [--store FILE] COMMAND</pre></div>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type rootInputs struct {
+	Store string `cli:"store" kind:"path" default:"tasks.json" usage:"task store"`
+}
+
+type addInputs struct {
+	Tags cli.UniqueStrings    `cli:"tag" usage:"tag to apply"`
+	Due  cli.PositiveDuration `cli:"due" usage:"time until due"`
+}
+
+func main() {
+	var root rootInputs
+	var add addInputs
+	os.Exit(cli.Main(cli.App{
+		Name:     "task",
+		Summary:  "track tasks",
+		Version:  "1.0.0",
+		Inputs:   &amp;root,
+		Commands: []cli.Command{
+			{Name: "add", Summary: "add a task", Operands: "TITLE", Inputs: &amp;add, Run: runAdd},
+			{Name: "list", Summary: "list tasks", Run: runList},
+			{Name: "remote", Summary: "manage remotes", Commands: []cli.Command{
+				{Name: "add", Summary: "add a remote", Operands: "URL", Run: runRemoteAdd},
+			}},
+		},
+	}))
+}</pre></div>
+    <ul>
+      <li>The first positional token at a node with children selects a child by exact name; every
+      token after it belongs to the child.</li>
+      <li>Flags are scoped to the node that declares them. A parent flag is accepted only before
+      the child's name; there are no persistent or inherited flags.</li>
+      <li>Each visited node finishes its own parsing, required-flag checks, validation, inputs
+      binding, and <code>Validate()</code> before its child is parsed.</li>
+      <li>An unmatched command name at a branch is <code>error: unknown command "&lt;name&gt;"</code>
+      (exit 2, that node's synopsis). There is no prefix matching or aliasing.</li>
+      <li>A leaf node requires <code>Run</code>. A node with children may leave <code>Run</code>
+      nil: a bare invocation is <code>error: missing command</code> (exit 2).</li>
+      <li>Help at a node prints that node's help: full-path synopsis, a <code>commands:</code>
+      section for branch nodes, then <code>flags:</code>.</li>
+      <li>Wiring errors name the command path:
+      <code>error: invalid app: task remote add: ...</code>.</li>
+    </ul>
+    <p>The accepted behavior is recorded in the
+    <a href="../../contracts/">subcommand contract</a> at <code>ascii/cli/subcommands.ascii</code>.</p>
+
+    <h2 id="help-and-version">Help and version</h2>
+    <ul>
+      <li><code>-h</code> and <code>--help</code> print help for the node being parsed to stdout
+      and exit successfully. Help short-circuits arguments that follow it.</li>
+      <li><code>--version</code> prints <code>&lt;name&gt; &lt;version&gt;</code> when
+      <code>App.Version</code> is set, at the root before any command name.</li>
+      <li>Flag output follows definition order. Hidden flags parse normally but are omitted from
+      usage and help. Defaults are shown for non-zero, non-secret values.</li>
+      <li>Flag names must start with a letter and contain letters, digits, and hyphens. Short
+      aliases are one letter or digit. <code>help</code> and <code>-h</code> are reserved on every
+      node.</li>
+    </ul>
+
+    <h2 id="exit-codes">Exit codes and errors</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>outcome</th><th>standard code</th><th>output</th></tr>
+        <tr><td>Success, help, or version</td><td><code>0</code></td><td>help/version on stdout</td></tr>
+        <tr><td>Runtime error from <code>Run</code></td><td><code>1</code></td><td><code>error: &lt;message&gt;</code> on stderr</td></tr>
+        <tr><td>Invalid app wiring</td><td><code>1</code></td><td><code>error: invalid app: &lt;message&gt;</code> on stderr</td></tr>
+        <tr><td>Usage error</td><td><code>2</code></td><td><code>error: &lt;message&gt;</code> and the usage synopsis on stderr</td></tr>
+      </table>
+    </div>
+    <p><code>Run</code> can return a usage error with <code>cli.Usagef(...)</code>; it gets exit
+    code 2 and the synopsis of the command that returned it. <code>App.ExitCodes</code> overrides
+    the codes; any zero field falls back to the standard value.</p>
+
+    <h2 id="lifecycle">Lifecycle and concurrency</h2>
+    <ul>
+      <li><code>cli.Main(app)</code> installs a context cancelled on <code>SIGINT</code> and
+      <code>SIGTERM</code> and returns the process exit code.</li>
+      <li><code>app.Execute(ctx, argv)</code> is the testable form: it takes arguments without
+      the program name, uses the caller's context, writes to <code>App.Stdout</code> and
+      <code>App.Stderr</code>, and returns the exit code.</li>
+      <li>The brick is <code>safe</code>: parsing allocates per-invocation state, builds the
+      command tree from the configured <code>App</code> for each call, and never mutates the
+      <code>App</code>.</li>
+    </ul>
+
+    <div class="callout">
+      <b>Full reference</b>
+      <p>The complete rule builder matrix, metadata, and comparison with other Go CLI libraries
+      live in
+      <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/cli/README.md">pkg/cli/README.md</a>
+      and <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/cli/brick.json">brick.json</a>.</p>
+    </div>
+
+    <div class="pager">
+      <a class="prev" href="../../troubleshooting/"><span class="dir">previous</span>Troubleshooting</a>
+      <a class="next" href="../struct-inputs/"><span class="dir">next</span>Struct inputs</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#quick-start">Quick start</a>
+      <a href="#parsing">Parsing</a>
+      <a href="#struct-inputs">Struct inputs</a>
+      <a href="#types-and-options">Types and options</a>
+      <a href="#set-versus-unset">Set versus unset</a>
+      <a href="#validation">Validation</a>
+      <a href="#subcommands">Subcommands</a>
+      <a href="#help-and-version">Help and version</a>
+      <a href="#exit-codes">Exit codes and errors</a>
+      <a href="#lifecycle">Lifecycle and concurrency</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../../assets/docs.js"></script>
+</body>
+</html>

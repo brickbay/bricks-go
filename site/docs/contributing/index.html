@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get involved · bricks-go docs</title>
+<meta name="description" content="bricks-go is actively developed and open to contributions: issues, examples, bricks, docs, and behavior contracts.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a class="active" href="./">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / contributing / get involved</div>
+    <h1>Get involved</h1>
+    <p class="lead">bricks-go is actively developed and open to contributions — here's how to get started.</p>
+
+    <h2 id="ways-to-help">Ways to help</h2>
+    <ul>
+      <li><strong>Report a bug or rough edge.</strong> Open an issue with the command line,
+      expected behavior, and actual output; include the app wiring when relevant.</li>
+      <li><strong>Add or improve an example.</strong> Examples live under
+      <code>examples/&lt;name&gt;</code> and double as smoke tests for the bricks.</li>
+      <li><strong>Propose a brick.</strong> Each brick owns one seam, ships with tests, a
+      <code>README.md</code>, and a <code>brick.json</code> manifest, and does not import another
+      brick.</li>
+      <li><strong>Fix docs.</strong> The site is plain HTML in <code>site/</code>; there is no
+      build step and no framework.</li>
+      <li><strong>Pin down behavior.</strong> Accepted behavior belongs in a contract under
+      <code>ascii/</code> before or alongside implementation.</li>
+    </ul>
+
+    <h2 id="get-started">Get started</h2>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">git</span> clone https://github.com/brickbay/bricks-go
+<span class="cmd">cd</span> bricks-go
+<span class="cmd">make</span> check</pre></div>
+    <p><code>make check</code> runs formatting, vet, and tests with the race detector. The module
+    requires Go 1.24 or newer.</p>
+
+    <h2 id="make-targets">Make targets</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>target</th><th>effect</th></tr>
+        <tr><td><code>make check</code></td><td>format check, vet, and race tests</td></tr>
+        <tr><td><code>make test</code></td><td>run tests with the race detector</td></tr>
+        <tr><td><code>make build</code></td><td>build examples to <code>bin/hello</code> and <code>bin/subcommands</code></td></tr>
+        <tr><td><code>make fmt</code></td><td>run <code>gofmt -w .</code></td></tr>
+        <tr><td><code>make site-build</code></td><td>assemble the static site into <code>_site/</code></td></tr>
+        <tr><td><code>make site-serve</code></td><td>assemble and serve <code>_site/</code> on port 8080</td></tr>
+        <tr><td><code>make site-test</code></td><td>run the site tests in <code>site/</code></td></tr>
+        <tr><td><code>make clean</code></td><td>remove <code>bin/</code> and <code>_site/</code></td></tr>
+      </table>
+    </div>
+
+    <h2 id="site-workflow">Preview the site</h2>
+    <p>The website is plain HTML, CSS, and JavaScript in <code>site/</code>, with no build step
+    and no framework. <code>make site-build</code> copies it to <code>_site/</code> for Pages.</p>
+    <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmd">make</span> site-build
+<span class="cmd">make</span> site-serve      <span class="cmt"># http://127.0.0.1:8080</span>
+<span class="cmd">make</span> site-serve PORT=8081</pre></div>
+    <p>Site tests verify that internal links resolve, stylesheets exist, anchors resolve, and
+    every code block has a copy button. They run as part of <code>go test ./...</code> and in the
+    Pages workflow.</p>
+
+    <h2 id="adding-a-brick">Adding a brick</h2>
+    <p>Add <code>pkg/&lt;name&gt;/</code> with the package, tests, <code>README.md</code>, and
+    <code>brick.json</code>, then list it in the root README table. A brick may depend on the
+    standard library and shared port modules; it must not import another brick or an app.</p>
+
+    <div class="pager">
+      <a class="prev" href="../contracts/"><span class="dir">previous</span>Subcommand contract</a>
+      <a class="next" href="../project-structure/"><span class="dir">next</span>Project structure</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#ways-to-help">Ways to help</a>
+      <a href="#get-started">Get started</a>
+      <a href="#make-targets">Make targets</a>
+      <a href="#site-workflow">Preview the site</a>
+      <a href="#adding-a-brick">Adding a brick</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>
