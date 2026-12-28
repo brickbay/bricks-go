@@ -35,6 +35,7 @@
       <a href="../cli/">Using the cli brick</a>
       <a href="../cfg/">Using the cfg brick</a>
       <a href="../app/">Using the app brick</a>
+      <a href="../log/">Using the log brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -66,7 +67,12 @@
 │   ├── docs/                   # one directory per docs page
 │   └── site_test.go            # links, anchors, stylesheet, code-block tests
 ├── ascii/
-│   └── cli/subcommands.ascii   # accepted subcommand behavior contract
+│   ├── cli/                     # subcommand and completion behavior contracts
+│   ├── cfg/layers.ascii         # config precedence and sources contract
+│   ├── app/lifecycle.ascii      # shutdown and supervision contract
+│   └── log/logging.ascii        # levels, fields, encoders, and logger seam
+├── internal/
+│   └── yaml/                    # YAML subset parser shared inside the module
 ├── pkg/cli/                    # the cli brick
 │   ├── args.go                 # Args accessors, Provided, Set, Positional, CommandPath
 │   ├── cli.go                  # App, ExitCodes, UsageError/Usagef, Main, Execute
@@ -81,9 +87,21 @@
 │   ├── *_test.go               # unit, behavior, and concurrency tests
 │   ├── README.md               # brick guide and comparison
 │   └── brick.json              # metadata, capabilities, failure modes
+├── pkg/cfg/                    # the cfg brick: layers, sources, tree, binding
+├── pkg/app/                    # the app brick: signals, group, supervisor
+├── pkg/log/                    # the log brick
+│   ├── log.go                  # Level, Format, Options, Logger, New, With, Err
+│   ├── field.go                # field constructors, value kinds, text and JSON forms
+│   ├── encode.go               # text and JSON record encoders
+│   ├── *_test.go               # behavior and concurrency tests
+│   ├── README.md               # brick guide and comparison
+│   └── brick.json              # metadata, capabilities, failure modes
 ├── examples/
-│   ├── hello/main.go           # single-command example
-│   └── subcommands/main.go     # nested command-tree example
+│   ├── hello/main.go           # single-command cli example
+│   ├── subcommands/main.go     # nested command-tree cli example
+│   ├── cfg/main.go             # layered config example
+│   ├── app/main.go             # supervised lifecycle example
+│   └── log/main.go             # structured logging example
 ├── Makefile                    # build, test, vet, fmt, check, site targets
 ├── go.mod                      # module github.com/brickbay/bricks-go
 └── README.md</pre></div>
@@ -102,10 +120,14 @@
         <tr><td>Validation rules and rule builders</td><td><code>pkg/cli/validators.go</code>, <code>pkg/cli/rules.go</code></td></tr>
         <tr><td>Built-in validated field types</td><td><code>pkg/cli/types.go</code></td></tr>
         <tr><td>Subcommand behavior contract</td><td><code>ascii/cli/subcommands.ascii</code></td></tr>
-        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code></td></tr>
-        <tr><td>User-facing docs source</td><td><code>README.md</code>, <code>pkg/cli/README.md</code>, <code>site/</code></td></tr>
-        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code></td></tr>
-        <tr><td>Tests</td><td><code>pkg/cli/*_test.go</code>, <code>site/site_test.go</code></td></tr>
+        <tr><td>Log level parsing, threshold, logger seam</td><td><code>pkg/log/log.go</code></td></tr>
+        <tr><td>Field constructors and value forms</td><td><code>pkg/log/field.go</code></td></tr>
+        <tr><td>Text and JSON record encoders</td><td><code>pkg/log/encode.go</code></td></tr>
+        <tr><td>Log behavior contract</td><td><code>ascii/log/logging.ascii</code></td></tr>
+        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code>, <code>pkg/cfg/brick.json</code>, <code>pkg/app/brick.json</code>, <code>pkg/log/brick.json</code></td></tr>
+        <tr><td>User-facing docs source</td><td><code>README.md</code>, <code>pkg/*/README.md</code>, <code>site/</code></td></tr>
+        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code>, <code>examples/cfg</code>, <code>examples/app</code>, <code>examples/log</code></td></tr>
+        <tr><td>Tests</td><td><code>pkg/*/*_test.go</code>, <code>site/site_test.go</code></td></tr>
         <tr><td>CI and Pages workflows</td><td><code>.github/workflows/ci.yml</code>, <code>.github/workflows/pages.yml</code></td></tr>
       </table>
     </div>

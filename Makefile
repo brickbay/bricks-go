@@ -10,6 +10,7 @@ build:
 	$(GO) build -o bin/subcommands ./examples/subcommands
 	$(GO) build -o bin/cfg ./examples/cfg
 	$(GO) build -o bin/app ./examples/app
+	$(GO) build -o bin/log ./examples/log
 
 test:
 	$(GO) test -race ./...

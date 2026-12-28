@@ -1,0 +1,458 @@
+module log.logging
+
+# Accepted contract for the log brick: one seam that turns a message plus
+# typed fields into one line of leveled, structured output. It provides level
+# filtering, ordered typed fields, text and JSON encoders, child loggers with
+# bound fields, an injectable clock and writer, and a sticky record of the
+# first output failure. It owns no global logger and imports no other brick:
+# an app constructs a Logger, hands it to the code that logs, and wires cfg
+# or cli values into its options itself.
+#
+# External concepts, represented as opaque handles here: Time is an instant
+# with a zone, Duration is a span of time, Value is one typed logging value
+# that carries exactly one ValueKind, Writer is the caller's byte sink and
+# reports how many octets it took plus an optional failure.
+#
+# Out of scope by decision, not by omission: log rotation and file management,
+# caller and source-location capture, context-scoped attributes, sampling and
+# rate limiting, fan-out to several destinations, asynchronous delivery,
+# secret redaction, level names beyond the four declared here, and any import
+# of another brick.
+
+type Key = Text
+
+type Message = Text
+
+type Line = Text
+
+type Time = Text
+
+type Duration = Text
+
+type Value = Text
+
+enum Level
+  Debug = -1
+  Info = 0
+  Warn = 1
+  Error = 2
+
+enum Format
+  Text = 0
+  JSON = 1
+
+enum ValueKind
+  Null
+  Str
+  Bool
+  Int
+  Dec
+  Span
+  Instant
+  Fault
+  Nested
+
+type LogError = {
+  message: Text
+}
+
+type Field = {
+  key: Key,
+  kind: ValueKind,
+  text_form: Text,
+  json_form: Text
+}
+
+type WriteResult = {
+  bytes_written: Integer,
+  error: ?LogError
+}
+
+type Writer = {
+  write: (Bytes) -> WriteResult
+}
+
+type Clock = {
+  now: () -> Time
+}
+
+type Record = {
+  time: Time,
+  level: Level,
+  message: Message,
+  fields: [Field]
+}
+
+type Options = {
+  level: Level,
+  format: Format,
+  output: ?Writer,
+  clock: ?Clock
+}
+
+type Logger = {
+  level: Level,
+  format: Format,
+  output: Writer,
+  clock: Clock,
+  bound: [Field],
+  failure: ?LogError
+}
+
+feature Levels
+  input: { text: Text, level: Level, threshold: Level }
+  output: { name: Text, parsed: ?Level, enabled: Boolean }
+
+  # Levels are a closed, ordered set: the numeric order below is the filtering
+  # order. Info is 0 so an unspecified threshold means "log at info", which is
+  # what a caller who sets no level asked for.
+
+  architecture level-filtering
+    +----------------------------------+
+    | Caller logs a message            |
+    +-----------------+----------------+
+                      |
+                      v
+    +----------------------------------+
+    | Logger threshold compare         |
+    | levels numerically               |
+    +-----------------+----------------+
+                      |
+                      |  enabled only
+                      |
+                      v
+    +----------------------------------+
+    | Writer gets one encoded          |
+    | line per enabled record          |
+    +----------------------------------+
+
+  relationships none: levels are enum values plus a threshold; they own no
+  entities.
+
+  operation parse_level(text: Text) -> Level
+    MUST accept exactly the names "debug", "info", "warn", and "error",
+    matched case-insensitively, and MUST NOT tolerate surrounding whitespace.
+    MUST fail with an unknown-level error that names the offending text when
+    the input is not one of those names.
+    MUST return the level whose name matched on success.
+
+  operation level_name(level: Level) -> Text
+    MUST return the lowercase name of each of the four declared levels.
+    MUST return "Level(<integer>)" for a value outside Debug..Error, so an
+    out-of-range level stays visible instead of being renamed or dropped.
+
+  operation enabled(level: Level, threshold: Level) -> Boolean
+    MUST report true exactly when level is greater than or equal to threshold.
+    MUST report false for every other pair, including a level below Debug.
+
+  operation parse_format(text: Text) -> Format
+    MUST accept exactly the names "text" and "json", matched case-insensitively,
+    with no surrounding whitespace tolerated.
+    MUST fail with an unknown-format error that names the offending text.
+
+  example parse-upper-case-name
+    text: "WARN"
+    => parsed is Warn
+
+  example parse-rejects-alias
+    text: "warning"
+    => unknown-level error naming "warning", parsed absent
+
+  example threshold-filters-debug
+    threshold: Info, level: Debug
+    => enabled is false
+
+feature Fields
+  input: { key: Key, value: Value, bound: [Field], call: [Field] }
+  output: [Field]
+
+  architecture field-normalisation
+    +----------------------------------+
+    | Caller builds a key and value    |
+    +-----------------+----------------+
+                      |
+                      v
+    +----------------------------------+
+    | Field normalisation              |
+    | picks one value kind and         |
+    | renders both text and JSON       |
+    | forms                            |
+    +-----------------+----------------+
+                      |
+                      |  ordered field list
+                      |
+                      v
+    +----------------------------------+
+    | Encoder renders bound fields     |
+    | then call fields                 |
+    +----------------------------------+
+
+  relationships field-model
+    +--------+  composition 0..*   +-------+
+    | Logger |-------------------->| Field |
+    +--------+  bound at With      +-------+
+
+  operation make_field(key: Key, value: Value) -> Field
+    MUST classify value into exactly one ValueKind: Null for an absent value
+    and for an absent failure value, Bool for a truth value, Int for a whole
+    number, Dec for a fractional number, Str for text and for an octet
+    sequence read as its bytes, Span for a duration, Instant for a time, Fault
+    for a failure value that carries a message, and Nested for any other value.
+    MUST set text_form to the value's plain rendered text and json_form to the
+    JSON markup for the value, as required by the value_forms algorithm.
+    MUST keep key unchanged, including when key is the empty Text.
+    MUST NOT reject a key that repeats a record key; "time", "level", and
+    "msg" are not reserved.
+
+  operation ordered_fields(bound: [Field], call: [Field]) -> [Field]
+    MUST place every bound field first in binding order, then every call field
+    in call order.
+    MUST NOT sort, deduplicate, reorder, or drop any field: a repeated key
+    appears again later in the record.
+
+  algorithm value_forms
+    1. Null: text_form is `null` and json_form is `null`.
+    2. Bool: both forms are `true` or `false`.
+    3. Int: both forms are the base-10 digits of the value, with no fraction,
+       exponent, grouping, or sign for a non-negative value.
+    4. Dec: both forms are the shortest decimal text that reads back as the
+       same value; a non-finite decimal keeps its plain text form in text_form
+       (`NaN`, `+Inf`, `-Inf`) and MUST have json_form `null`, because JSON
+       cannot carry a non-finite number.
+    5. Str: text_form is the text itself and json_form is that text as a
+       quoted JSON string.
+    6. Span: both forms carry the duration as a decimal count of seconds
+       suffixed with `s`, with trailing zeros removed and a leading minus for a
+       negative duration (for example `1.5s`, `-0.25s`, and `0s`), and
+       json_form is quoted.
+    7. Instant: both forms carry the instant in UTC with exactly three
+       fractional digits and a `Z` suffix, and json_form is quoted.
+    8. Fault: both forms carry the failure message as text, and json_form is
+       quoted as a JSON string.
+    9. Nested: text_form is the value's default printed text; json_form is the
+       JSON markup for the value when the value has one, and otherwise the
+       text_form as a quoted JSON string.
+
+  decision nested-json
+    if the nested value has a faithful JSON representation
+      then json_form is that representation
+    else json_form is the quoted text_form
+
+  example nested_unmarshalable_value
+    value: a value with no JSON representation
+    => kind is Nested, text_form is its printed text, json_form is that text
+       quoted as a JSON string
+
+  example empty_key_field
+    key: ""
+    => the field keeps an empty key, and the encoders omit it from the line
+
+feature Logger
+  input: Options
+  output: Logger
+
+  architecture logging-seam
+    +----------------------------------+
+    | Caller on any goroutine          |
+    | Log, Debug, Info, Warn, Error    |
+    +-----------------+----------------+
+                      |
+                      v
+    +----------------------------------+
+    | Logger                           |
+    | threshold, bound fields,         |
+    | format, clock, output lock       |
+    +-----------------+----------------+
+                      |
+                      |  encode, then one write
+                      |
+                      v
+    +----------------------------------+
+    | Writer, the caller's sink        |
+    | never handed a partial line      |
+    +----------------------------------+
+
+    +----------------------------------+
+    | Parent Logger                    |
+    | bound fields                     |
+    +-----------------+----------------+
+                      |
+                      |  With: extra bound fields
+                      |
+                      v
+    +----------------------------------+
+    | Child Logger                     |
+    | same output, clock, lock         |
+    +----------------------------------+
+  relationships logger-model
+    +--------+  has-a 1              +--------+
+    | Logger |---------------------->| Writer |
+    +--------+  caller's sink        +--------+
+
+    +--------+  has-a 1              +-------+
+    | Logger |---------------------->| Clock |
+    +--------+  injectable           +-------+
+
+    +--------+  has-a 0..1           +--------+
+    | Logger |---------------------->| Logger |
+    +--------+  parent, shares lock  +--------+
+
+  operation new_logger(options: Options) -> Logger
+    MUST default an absent output to the process standard error stream, an
+    absent clock to the system clock, level 0 to Info, and format 0 to Text.
+    MUST panic with a message naming the invalid value before any write when
+    options.level is outside Debug..Error or options.format is outside
+    Text..JSON, because those values are app wiring rather than input.
+    MUST return a usable logger for zero options without panicking.
+    MUST NOT read the process environment, files, flags, or another brick: an
+    app that configures a level from a config layer parses the text with
+    parse_level and passes the result in.
+
+  operation log(logger: Logger, level: Level, message: Message, fields: [Field]) -> None
+    MUST return without calling the clock, encoding, or writing when enabled
+    reports false for level against the logger threshold.
+    MUST call the clock exactly once per emitted record and use its result as
+    the record time.
+    MUST build the record with ordered_fields over the logger's bound fields
+    and the fields given in this call.
+    MUST encode the record with the logger's format and hand the encoded line
+    to the output in exactly one write.
+    MUST NOT panic on ordinary data: a nil value, an empty message, an empty
+    key, a repeated key, or a failing writer all leave the caller running.
+    MUST leave the logger unchanged.
+
+  operation with_fields(logger: Logger, fields: [Field]) -> Logger
+    MUST return a fresh logger value and MUST NOT mutate the receiver.
+    MUST set the child's bound fields to ordered_fields over the receiver's
+    bound fields and the given fields.
+    MUST inherit the receiver's threshold, format, clock, output, and output
+    lock, so sibling children of one parent serialise on the same lock.
+    MUST give the child its own sticky output failure rather than sharing the
+    receiver's recorded failure.
+
+  operation output_failure(logger: Logger) -> ?LogError
+    MUST report the first failure observed on a write by this logger value,
+    and nothing when every write has succeeded.
+    MUST keep reporting that first failure after later failures, which are
+    not recorded and do not overwrite it.
+    MUST NOT retry a failed write and MUST NOT stop later records because one
+    write failed.
+
+  algorithm emit_record
+    1. evaluate enabled(level, logger.level); when false, return immediately
+    2. time = logger.clock.now()
+    3. fields = ordered_fields(logger.bound, call_fields)
+    4. line = encode(logger.format, {time, level, message, fields})
+    5. acquire the logger's output lock, write line once, release the lock
+    6. when the write reports a failure, or reports fewer bytes than the line
+       holds with no failure, record that outcome as a failure once and
+       continue
+
+  invariant immutable-logger: a Logger value never changes its threshold,
+  format, output, clock, or bound fields after new_logger returns; only the
+  sticky output failure is added by a write.
+
+  concurrency shared-lock: methods of one logger, and of every logger derived
+  from it by with_fields, are safe to call from any number of goroutines.
+  Records from unrelated loggers built by separate new_logger calls are not
+  ordered with respect to each other, even when they share the same writer.
+
+  assumption writer-safety: the brick does not assume the caller's writer is
+  safe for concurrent use, because the shared output lock serialises every
+  write made through one logger tree.
+
+  example zero-options-defaults
+    options: { level: Info, format: Text, output: absent, clock: absent }
+    => a logger that writes info, warn, and error records as text lines to the
+       process standard error stream and drops debug records
+
+  example failed-write-is-sticky
+    writer fails on the first record, succeeds on the second
+    => both records are attempted, the line is never retried, and
+       output_failure reports the first failure
+
+feature Encoders
+  input: Record
+  output: Line
+
+  architecture encoder-selection
+    +----------------------------------+
+    | Record: time, level, message,    |
+    | ordered fields                   |
+    +-----------------+----------------+
+                      |
+                      v
+    +----------------------------------+
+    | Format choice                    |
+    +-----------------+----------------+
+                      |
+                      |  text encoder or JSON encoder
+                      |
+                      v
+    +----------------------------------+
+    | Text encoder gives key=value     |
+    | pairs; JSON encoder gives one    |
+    | flat object                      |
+    +-----------------+----------------+
+                      |
+                      v
+    +----------------------------------+
+    | One line ending in LF            |
+    +----------------------------------+
+
+  relationships none: encoders are pure functions from a record to a line and
+  own no entities.
+
+  operation encode_text(record: Record) -> Line
+    MUST begin with `time=<instant> level=<name> msg=<message>` in that order,
+    each part separated by exactly one space.
+    MUST append every non-empty-key field as ` <key>=<text_form>` in field
+    order.
+    MUST omit a field whose key is the empty Text and MUST still emit the
+    record.
+    MUST quote a key or a text_form, using quoted text with escapes, when
+    leaving it bare would be ambiguous: the text is empty, or it contains a
+    space, a tab, an equals sign, a double quote, a backslash, a control
+    character below 0x20, or 0x7f.
+    MUST render an empty message as an empty quoted message.
+    MUST end the line with exactly one LF and MUST NOT contain any other LF.
+
+  operation encode_json(record: Record) -> Line
+    MUST emit one flat JSON object whose first keys are "time", "level", and
+    "msg" in that order, followed by one entry per non-empty-key field in
+    field order.
+    MUST render "time" as the same instant text used by the text encoder, and
+    "level" as the lowercase level name.
+    MUST embed the json_form of Int, Dec, Bool, and Null values unquoted, and
+    MUST embed Str, Span, Instant, and Fault values as quoted JSON strings.
+    MUST embed the json_form of a Nested value as markup.
+    MUST omit a field whose key is the empty Text and MUST still emit the
+    record.
+    MUST escape JSON strings so that a double quote, a backslash, and every
+    character below 0x20 are escaped, and MUST replace an ill-formed Unicode
+    byte with the replacement character.
+    MUST end the line with exactly one LF and MUST contain no other LF.
+
+  decision repeated_keys
+    if a field key repeats an earlier field key or a record key
+      then the line keeps every entry, in field order after the record keys
+    else the line carries that key once
+
+  decision bare_or_quoted
+    if the text is empty, or holds a space, a tab, an equals sign, a double
+      quote, a backslash, a control character below 0x20, or 0x7f
+      then the text encoder emits it quoted with escapes
+    else the text encoder emits it bare
+
+  example text-quoting
+    record: time 2026-01-02T03:04:05.000Z, level Info, message "hello world",
+      fields [user=ada, note="has space", empty=""]
+    => time=2026-01-02T03:04:05.000Z level=info msg="hello world" user=ada note="has space" empty=""
+
+  example json-non-finite
+    record: level Warn, message "rate", field ratio = NaN
+    => {"time":"2026-01-02T03:04:05.000Z","level":"warn","msg":"rate","ratio":null}
+
+  example empty-message-json
+    record: level Error, message "", no fields
+    => {"time":"2026-01-02T03:04:05.000Z","level":"error","msg":""}

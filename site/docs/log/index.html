@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the log brick · bricks-go docs</title>
+<meta name="description" content="Use the log brick for leveled records, ordered typed fields, text and JSON output, child loggers with bound fields, an injectable clock and writer, and a visible first write failure.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
+      <a href="../app/">Using the app brick</a>
+      <a class="active" href="./">Using the log brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / log</div>
+    <h1>Using the log brick</h1>
+    <p class="lead">Turn a message plus typed fields into one line of leveled, structured output:
+    text or JSON, bound fields on child loggers, an injectable clock and writer, and a visible
+    record of the first output failure.</p>
+
+    <p><code>log</code> is a structured logging seam with no dependencies beyond the standard
+    library. It owns no global logger and imports no other brick: an app constructs a
+    <code>Logger</code> and passes it to the code that logs.</p>
+
+    <h2 id="when-to-use-it">When to reach for the log brick</h2>
+    <ul>
+      <li>Records should be filtered by an ordered level (<code>Debug</code>, <code>Info</code>,
+      <code>Warn</code>, <code>Error</code>) with a cheap <code>Enabled</code> check.</li>
+      <li>Output must be deterministic enough to compare byte for byte in tests.</li>
+      <li>Fields should keep the order they were given instead of being sorted or swallowed.</li>
+      <li>Child loggers should carry bound fields and share one output lock so lines never
+      interleave.</li>
+      <li>Tests need to freeze time and capture bytes without writing a custom handler.</li>
+      <li>A failing writer should be observable through <code>Err</code> rather than silently
+      dropping records.</li>
+    </ul>
+
+    <h2 id="quick-start">Create a logger</h2>
+    <p>A zero <code>Options</code> logs at <code>Info</code> as text on the process standard
+    error stream with the system clock. Set <code>Output</code> and <code>Clock</code> to control
+    the sink and timestamps.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>logger := log.New(log.Options{
+	Level:  log.Info,
+	Format: log.JSON,
+	Output: os.Stdout,
+})
+logger.Info("server started",
+	log.String("addr", ":8080"),
+	log.Duration("startup", 120*time.Millisecond),
+)</pre></div>
+
+    <h2 id="levels">Levels</h2>
+    <p><code>Debug &lt; Info &lt; Warn &lt; Error</code>, and the zero level is <code>Info</code>,
+    so an unspecified threshold means "log at info". <code>ParseLevel</code> and
+    <code>ParseFormat</code> accept exactly the declared names, matched case-insensitively, and
+    return an error naming the input otherwise.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>level, err := log.ParseLevel("warn")
+if err != nil {
+	return cli.Usagef("%v", err)
+}
+logger := log.New(log.Options{Level: level})
+if logger.Enabled(log.Debug) {
+	// skip expensive field construction
+}</pre></div>
+    <p>A value outside <code>Debug..Error</code> is rejected by <code>New</code> with a panic
+    naming the option, because options are app wiring. A value outside the range passed to
+    <code>Log</code> later is filtered numerically and rendered as <code>Level(&lt;n&gt;)</code>
+    instead of panicking in the logging path.</p>
+
+    <h2 id="fields">Fields</h2>
+    <p>Constructors cover the common kinds and <code>Any</code> classifies a value at runtime.
+    Bound fields appear first, then call fields in order; repeated keys are never deduplicated,
+    and a field with an empty key is omitted.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>logger.Info("request done",
+	log.String("method", "GET"),
+	log.Int("status", 200),
+	log.Bool("cached", false),
+	log.Float64("ratio", 0.5),
+	log.Duration("elapsed", 1500*time.Millisecond),
+	log.Time("at", time.Now()),
+	log.Err(err),                // key "error"
+	log.Any("headers", headers), // runtime kind
+)</pre></div>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Value</th><th>Text</th><th>JSON</th></tr>
+        <tr><td><code>nil</code></td><td><code>null</code></td><td><code>null</code></td></tr>
+        <tr><td><code>string</code>, <code>[]byte</code></td><td>the text</td><td>JSON string</td></tr>
+        <tr><td><code>bool</code></td><td><code>true</code> / <code>false</code></td><td><code>true</code> / <code>false</code></td></tr>
+        <tr><td>signed and unsigned integers</td><td>base-10 digits</td><td>number</td></tr>
+        <tr><td><code>float32</code>, <code>float64</code></td><td>shortest decimal</td><td>number; <code>null</code> for NaN and infinities</td></tr>
+        <tr><td><code>time.Duration</code></td><td>decimal seconds with <code>s</code> (<code>1.5s</code>, <code>-0.25s</code>, <code>0s</code>)</td><td>same, quoted</td></tr>
+        <tr><td><code>time.Time</code></td><td>UTC, 3 fractional digits, <code>Z</code></td><td>same, quoted</td></tr>
+        <tr><td><code>error</code></td><td>the message</td><td>JSON string</td></tr>
+        <tr><td>any other value</td><td><code>fmt.Sprint</code></td><td><code>json.Marshal</code> markup, or the printed text quoted</td></tr>
+      </table>
+    </div>
+
+    <h2 id="formats">Output formats</h2>
+    <p>Text writes <code>time= level= msg=</code> followed by <code> key=value</code> pairs. A key
+    or value is quoted with escapes only when leaving it bare would be ambiguous: empty, or
+    containing a space, tab, <code>=</code>, quote, backslash, or a control character below 0x20
+    or 0x7f.</p>
+    <div class="code" data-lang="text"><span class="lang">text</span><button class="copy">copy</button><pre>time=2026-01-02T03:04:05.123Z level=info msg="hello world" user=ada note="has space"</pre></div>
+    <p>JSON writes one flat object with <code>"time"</code>, <code>"level"</code>, and
+    <code>"msg"</code> first, then the fields in order. Strings escape quotes, backslashes, and
+    control characters below 0x20, and an ill-formed Unicode byte becomes U+FFFD.</p>
+    <div class="code" data-lang="json"><span class="lang">json</span><button class="copy">copy</button><pre>{"time":"2026-01-02T03:04:05.123Z","level":"warn","msg":"rate","ratio":null}</pre></div>
+    <p>Every record ends with exactly one LF and contains no other LF, so a multiline error
+    message stays on one line. Timestamps come from <code>Options.Clock</code>, are read once per
+    emitted record, and are rendered in UTC as <code>2006-01-02T15:04:05.000Z07:00</code>.</p>
+
+    <h2 id="children">Child loggers and concurrency</h2>
+    <p><code>With</code> returns a fresh logger with extra bound fields. The child inherits the
+    threshold, format, clock, and output, and shares one output lock with its parent and
+    siblings, so records never interleave. Each logger value keeps its own failure record.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>child := logger.With(log.String("request_id", id))
+child.Info("accepted", log.Int("attempt", 1))</pre></div>
+    <p>Logging from any number of goroutines is safe. Output is unbuffered and each record is one
+    <code>Write</code> call under the shared lock. Unrelated loggers built by separate
+    <code>New</code> calls do not coordinate with each other, even on the same writer.</p>
+
+    <h2 id="failures">Write failures</h2>
+    <p>Logging methods return nothing and never panic on ordinary data. When the writer returns
+    an error, or reports fewer bytes than the line holds with no error
+    (<code>io.ErrShortWrite</code>), the logger records the first failure once. Failed writes are
+    not retried, later records are still attempted, and later failures do not replace the first.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>logger.Info("first")
+logger.Info("second")
+if err := logger.Err(); err != nil {
+	// the first failure, after both writes were attempted once each
+}</pre></div>
+
+    <h2 id="composition">Compose with cfg and cli</h2>
+    <p>Bricks do not import each other. Parse level and format names at the app level and pass
+    values into <code>Options</code>:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>conf := cfg.New(
+	cfg.Defaults(map[string]string{"log.level": "info", "log.format": "text"}),
+	cfg.Env(os.Environ(), cfg.EnvPrefix("APP_")),
+	cfg.Flags(a.Set()),
+)
+levelText, err := conf.String("log.level")
+if err != nil {
+	return err
+}
+level, err := log.ParseLevel(levelText)
+if err != nil {
+	return cli.Usagef("%v", err)
+}
+formatText, err := conf.String("log.format")
+if err != nil {
+	return err
+}
+format, err := log.ParseFormat(formatText)
+if err != nil {
+	return cli.Usagef("%v", err)
+}
+logger := log.New(log.Options{Level: level, Format: format, Output: os.Stderr})</pre></div>
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/log/main.go"><code>examples/log</code></a>.</p>
+
+    <h2 id="contract">Contract and source</h2>
+    <p>The accepted behavior is in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/log/logging.ascii"><code>ascii/log/logging.ascii</code></a>.
+    Package docs and failure modes live in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/log/README.md"><code>pkg/log/README.md</code></a>
+    and <code>pkg/log/brick.json</code>.</p>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#levels">Levels</a>
+      <a href="#fields">Fields</a>
+      <a href="#formats">Output formats</a>
+      <a href="#children">Child loggers</a>
+      <a href="#failures">Write failures</a>
+      <a href="#composition">Compose with cfg and cli</a>
+      <a href="#contract">Contract</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

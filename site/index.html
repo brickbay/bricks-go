@@ -135,6 +135,12 @@
         <span>Signals, run groups, supervised components, and bounded shutdown.</span>
         <span class="arrow">→</span>
       </a>
+      <a class="card" href="docs/log/">
+        <span class="icon-tile tile-peach" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h10"/><path d="M4 18h14"/></svg></span>
+        <b>Using the log brick</b>
+        <span>Leveled records, ordered fields, text and JSON output, child loggers.</span>
+        <span class="arrow">→</span>
+      </a>
     </div>
   </section>
 
@@ -160,8 +166,8 @@
       </div>
       <div class="card">
         <b>Zero dependencies</b>
-        <span>The <code>cli</code> brick uses only the standard library: no third-party packages
-        or runtime surprises.</span>
+        <span>Every brick uses only the standard library: no third-party packages or runtime
+        surprises.</span>
       </div>
       <div class="card">
         <b>Explicit contracts</b>
@@ -231,6 +237,26 @@
       </table>
     </div>
     <p><a href="docs/app/">Read the guide →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>The log brick</h2>
+    <p><code>log</code> turns a message and typed fields into one leveled line: text or JSON,
+    ordered fields, child loggers with bound fields, an injectable clock and writer, and a
+    visible record of the first write failure.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>what you get</th></tr>
+        <tr><td>Levels</td><td><code>Debug</code>, <code>Info</code>, <code>Warn</code>, <code>Error</code> with <code>Enabled</code> and <code>ParseLevel</code></td></tr>
+        <tr><td>Fields</td><td>Typed constructors and <code>Any</code>; order preserved, repeated keys kept</td></tr>
+        <tr><td>Formats</td><td>Text <code>key=value</code> lines or one flat JSON object per record</td></tr>
+        <tr><td>Child loggers</td><td><code>With</code> binds fields and shares one output lock across the tree</td></tr>
+        <tr><td>Deterministic tests</td><td>Injectable <code>Clock</code> and writer; timestamps fixed byte for byte</td></tr>
+        <tr><td>Failures</td><td><code>Err()</code> reports the first failed or short write; logging continues</td></tr>
+        <tr><td>Zero dependencies</td><td>Standard library only; no global logger, no other brick imported</td></tr>
+      </table>
+    </div>
+    <p><a href="docs/log/">Read the guide →</a></p>
   </section>
 
   <section class="section">
