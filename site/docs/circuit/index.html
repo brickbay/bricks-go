@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the circuit brick · bricks-go docs</title>
+<meta name="description" content="Use the circuit brick for a small, concurrency-safe circuit breaker with validated policy defaults, closed, open, and half-open states, an injectable clock, and an open error distinct from operation failures.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
+      <a href="../app/">Using the app brick</a>
+      <a href="../log/">Using the log brick</a>
+      <a href="../retry/">Using the retry brick</a>
+      <a class="active" href="./">Using the circuit brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / circuit</div>
+    <h1>Using the circuit brick</h1>
+    <p class="lead">Stop sending calls to a failing dependency for a cooldown, then admit one
+    probe to decide whether to close the breaker or reopen it, with validated policy defaults
+    and an injectable clock.</p>
+
+    <p><code>circuit</code> is one seam with no dependencies beyond the standard library. It
+    imports no other brick: an app builds a <code>Policy</code>, calls <code>circuit.New</code>,
+    and runs operations through <code>Breaker.Do</code>.</p>
+
+    <h2 id="when-to-use-it">When to reach for the circuit brick</h2>
+    <ul>
+      <li>A failing dependency should stop receiving calls for a cooldown.</li>
+      <li>Only one probe should run after the cooldown before closing or reopening.</li>
+      <li>Tests must advance cooldowns without sleeping.</li>
+      <li>Rejected calls must be distinguishable from upstream failures.</li>
+      <li>Invalid settings should fail before any breaker exists.</li>
+      <li>Concurrent callers must share one breaker safely without a framework.</li>
+    </ul>
+
+    <h2 id="quick-start">Quick start</h2>
+    <p>A zero <code>Policy</code> opens after one failure, has no cooldown, and closes after one
+    probe success. Set the fields you need; omitted fields have deliberate zero-value
+    meanings.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>breaker, err := circuit.New(circuit.Policy{
+	FailureThreshold: 3,
+	SuccessThreshold: 1,
+	OpenTimeout:      30 * time.Second,
+})
+if err != nil {
+	// circuit: invalid policy: &lt;field&gt;: &lt;rule&gt;
+}
+err = breaker.Do(func() error {
+	return fetch()
+})
+if errors.Is(err, circuit.ErrOpen) {
+	// rejected: the breaker is open or a probe is in flight
+} else if err != nil {
+	// the operation's error, returned unchanged
+}</pre></div>
+
+    <h2 id="policy">Policy</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Field</th><th>Zero meaning</th><th>Notes</th></tr>
+        <tr><td><code>FailureThreshold</code></td><td>1 consecutive failure opens</td><td>Counted while closed. Negative is rejected.</td></tr>
+        <tr><td><code>SuccessThreshold</code></td><td>1 probe success closes</td><td>Counted across half-open probes. Negative is rejected.</td></tr>
+        <tr><td><code>OpenTimeout</code></td><td>No cooldown</td><td>How long the breaker stays open before a probe. Negative is rejected.</td></tr>
+        <tr><td><code>Clock</code></td><td>System clock</td><td>Supplies the current time for cooldown checks and opening timestamps.</td></tr>
+      </table>
+    </div>
+    <p>Validation runs before any clock call or state change and checks fields in order:
+    <code>FailureThreshold</code>, <code>SuccessThreshold</code>, <code>OpenTimeout</code>. An
+    invalid policy returns <code>nil</code> and an error wrapping
+    <code>ErrInvalidPolicy</code> and naming the field.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>breaker, err := circuit.New(circuit.Policy{FailureThreshold: -1})
+if errors.Is(err, circuit.ErrInvalidPolicy) {
+	// circuit: invalid policy: failure_threshold: must not be negative
+}</pre></div>
+    <p><code>Clock</code> is never inspected for validity, so a nil clock is always accepted.
+    Breakers created from one <code>Policy</code> value share no state.</p>
+
+    <h2 id="states">States and transitions</h2>
+    <div class="code" data-lang="text"><span class="lang">text</span><button class="copy">copy</button><pre>Closed   --failure threshold reached--&gt; Open
+Open     --cooldown elapsed-----------&gt; HalfOpen (one probe)
+HalfOpen --probe success threshold----&gt; Closed
+HalfOpen --probe failure--------------&gt; Open (new timestamp)</pre></div>
+    <ul>
+      <li><strong>Closed</strong> admits calls without a limit. A success resets the consecutive
+      failure count. A failure increments it, and reaching <code>FailureThreshold</code> opens
+      the breaker with the current time and resets both counters.</li>
+      <li><strong>Open</strong> rejects calls with <code>ErrOpen</code> while the time is before
+      <code>openedAt + OpenTimeout</code>. The first call at or after that threshold moves to
+      half-open, resets the probe success count, and is admitted as the probe.</li>
+      <li><strong>HalfOpen</strong> admits one probe at a time. A probe success below
+      <code>SuccessThreshold</code> stays half-open and releases the slot; reaching the threshold
+      closes the breaker and resets both counters. A probe failure reopens it with a new
+      timestamp.</li>
+    </ul>
+    <p><code>State()</code> reports the stored state and never advances a cooldown: a breaker
+    whose cooldown has elapsed still reports <code>StateOpen</code> until a call is admitted as the
+    probe. A call admitted while closed whose outcome arrives after the state has left
+    <code>Closed</code> is ignored.</p>
+
+    <h2 id="failures">Calls and failures</h2>
+    <ul>
+      <li><strong>Admitted success</strong> — the operation returned <code>nil</code>; the breaker
+      returns <code>nil</code> and updates its counters.</li>
+      <li><strong>Admitted failure</strong> — the operation's error is returned unchanged, so
+      <code>errors.Is</code> still finds it, and the breaker records the failure or probe
+      failure.</li>
+      <li><strong>Rejected</strong> — the breaker is open before the cooldown elapses, or
+      half-open with a probe in flight; <code>Do</code> returns <code>ErrOpen</code> and never
+      calls the operation.</li>
+    </ul>
+    <p><code>ErrOpen</code> is distinct from <code>ErrInvalidPolicy</code> and from operation
+    failures. A nil operation panics naming <code>operation</code> before any lock, clock call,
+    or state change. Panics from the operation or the clock propagate unrecovered; a panicking
+    half-open probe releases its slot and leaves the state unchanged.</p>
+
+    <h2 id="tests">Deterministic tests</h2>
+    <p>Inject a <code>Clock</code> to advance cooldowns without sleeping. The breaker consults
+    the clock only while open to test the cooldown and when a failure opens it to record the
+    timestamp; <code>State</code> never does.</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type manualClock struct{ now time.Time }
+
+func (c *manualClock) Now() time.Time          { return c.now }
+func (c *manualClock) Advance(d time.Duration) { c.now = c.now.Add(d) }
+
+clock := &amp;manualClock{now: time.Unix(0, 0)}
+breaker, _ := circuit.New(circuit.Policy{
+	FailureThreshold: 2,
+	OpenTimeout:      10 * time.Second,
+	Clock:            clock,
+})</pre></div>
+    <p>All mutable state is guarded by one lock held only around admission and outcome
+    recording, so operations run without holding it and may call <code>State</code> or
+    <code>Do</code> on the same breaker. <code>State</code> and <code>Do</code> are safe for
+    concurrent calls when the clock is safe.</p>
+
+    <h2 id="composition">Compose with cfg and cli</h2>
+    <p>Bricks do not import each other. Parse breaker settings at the app level and pass a
+    <code>Policy</code> in:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>conf := cfg.New(
+	cfg.Defaults(map[string]string{"circuit.failures": "3", "circuit.timeout": "30s"}),
+	cfg.Env(os.Environ(), cfg.EnvPrefix("APP_")),
+	cfg.Flags(a.Set()),
+)
+failures, err := conf.Int("circuit.failures")
+if err != nil {
+	return err
+}
+timeout, err := conf.Duration("circuit.timeout")
+if err != nil {
+	return err
+}
+breaker, err := circuit.New(circuit.Policy{
+	FailureThreshold: failures,
+	OpenTimeout:      timeout,
+})
+if err != nil {
+	return err
+}
+err = breaker.Do(func() error { return fetch(ctx) })</pre></div>
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/circuit/main.go"><code>examples/circuit</code></a>.</p>
+
+    <h2 id="contract">Contract and source</h2>
+    <p>The accepted behavior is in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/circuit/circuit.ascii"><code>ascii/circuit/circuit.ascii</code></a>.
+    Package docs and failure modes live in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/circuit/README.md"><code>pkg/circuit/README.md</code></a>
+    and <code>pkg/circuit/brick.json</code>.</p>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#policy">Policy</a>
+      <a href="#states">States and transitions</a>
+      <a href="#failures">Calls and failures</a>
+      <a href="#tests">Deterministic tests</a>
+      <a href="#composition">Compose with cfg and cli</a>
+      <a href="#contract">Contract</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

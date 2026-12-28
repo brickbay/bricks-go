@@ -1,0 +1,309 @@
+module circuit.circuit
+
+# Accepted contract for the circuit brick: one breaker seam that admits an
+# operation while closed, rejects calls while open, and lets one probe through
+# after a cooldown to decide whether to close or reopen. It provides a
+# validated policy with zero-value meanings, a lazy three-state machine, an
+# injectable clock, an open-fault identity distinct from operation failures,
+# and concurrency-safe state guarded by one lock.
+#
+# External concepts, represented as opaque handles here: Time is an instant
+# supplied by a clock; Duration is a span of time; Fault is the failure value
+# an operation returns, carrying its identity for the caller's error checks;
+# Clock is a source of the current time and defaults to a concurrency-safe
+# system clock. The breaker assumes the clock is non-decreasing; a clock that
+# moves backward can extend a cooldown.
+#
+# Out of scope by decision, not by omission: retries, backoff or waiting,
+# per-attempt timeouts, failure classification predicates, fallback results,
+# metrics or logging hooks, state-change callbacks, persistent or cross-process
+# state, sharing one breaker value across goroutines without a lock (the
+# breaker's own lock covers its state, not the caller's operation), and
+# importing another brick. An app that reads circuit settings from cfg or cli
+# parses them itself and passes a Policy value in.
+
+type Time = Text
+
+type Duration = Text
+
+type Fault = Text
+
+type Clock = {
+  now: () -> Time
+}
+
+enum State
+  Closed
+  Open
+  HalfOpen
+
+type Policy = {
+  failure_threshold: Integer,
+  success_threshold: Integer,
+  open_timeout: Duration,
+  clock: ?Clock
+}
+
+type PolicyFault = {
+  field: Text,
+  message: Text
+}
+
+type Operation = () -> ?Fault
+
+type Breaker = {
+  policy: Policy,
+  state: State
+}
+
+feature Configuration
+  input: Policy
+  output: ?PolicyFault
+
+  architecture policy-validation
+    +-------------------+   checked in    +---------------------+
+    | Policy value      |---------------->| Accepted policy     |
+    | caller-supplied   |  field order    | thresholds default  |
+    +-------------------+                 +---------------------+
+             |
+             | rejected field
+             v
+    +-------------------+
+    | PolicyFault       |
+    | field + message   |
+    +-------------------+
+
+  relationships none: a policy is an immutable value validated before a
+  breaker exists; it owns no entities.
+
+  operation validate(policy: Policy) -> ?PolicyFault
+    MUST accept a zero Policy and read zero fields as: failure_threshold 1,
+    success_threshold 1, open_timeout no cooldown, and clock the system clock.
+    MUST check fields in this order and report the first rejected field:
+    failure_threshold, success_threshold, open_timeout.
+    MUST reject failure_threshold below 0 as field "failure_threshold".
+    MUST reject success_threshold below 0 as field "success_threshold".
+    MUST reject open_timeout below 0 as field "open_timeout".
+    MUST NOT inspect clock, so an absent clock is never invalid.
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned PolicyFault.
+
+  algorithm effective_policy
+    1. failure threshold is failure_threshold when positive, otherwise 1
+    2. success threshold is success_threshold when positive, otherwise 1
+    3. cooldown is open_timeout, so 0 admits a probe as soon as the breaker is
+       open
+    4. clock is the policy clock, defaulting to a concurrency-safe system clock
+
+  example zero-policy
+    policy: zero value
+    => validate reports no fault, the failure threshold is 1, the success
+       threshold is 1, the cooldown is 0, and the clock is the system clock
+
+  example invalid-field-order
+    policy: failure_threshold -1, success_threshold -1, open_timeout -1ns
+    => validate reports field "failure_threshold" only, as the first rejected
+       field in declaration order
+
+feature Breaker
+  input: { policy: Policy, operation: Operation }
+  output: { outcome: ?Fault, state: State }
+
+  architecture breaker-states
+    +-----------+   failure threshold   +---------+
+    |  Closed   |---------------------->|  Open   |
+    | admit all |  reached; timestamp   | reject  |
+    +-----------+                       +---------+
+          ^                                |   ^
+          | probe success                  |   | probe failure;
+          | threshold reached              |   | timestamp
+          |                       cooldown |   |
+          |                       elapsed  v   |
+          |                             +---------+
+          +-----------------------------|HalfOpen |
+            reset counters              |one probe|
+                                        +---------+
+
+  relationships breaker-model
+    +---------+  has-a 1          +--------+
+    | Breaker |------------------>| Policy |
+    +---------+  fixed at new     +--------+
+    |         |  has-a 1          +-------+
+    |         +------------------>| Clock |
+    |         |  default when     +-------+
+    |         |  absent
+    |         |  has-a 0..1       +-----------+
+    |         +------------------>| in-flight |
+    +---------+  admitted calls   | operation |
+                                  +-----------+
+
+  operation new(policy: Policy) -> (Breaker, ?PolicyFault)
+    MUST validate policy using validate before constructing a breaker.
+    MUST return no breaker and the PolicyFault when policy is rejected.
+    MUST return a breaker in state Closed with the effective thresholds and
+    the policy clock, defaulting an absent clock to a concurrency-safe system
+    clock, when policy is accepted.
+    MUST NOT call the clock or any operation before returning a breaker.
+    MUST keep all mutable state inside one breaker: breakers constructed from
+    one Policy value share no state.
+
+  operation state(breaker: Breaker) -> State
+    MUST return the stored state without calling the operation or the clock.
+    MUST NOT advance a cooldown: a breaker whose cooldown has elapsed still
+    reports Open until a call is admitted as the probe.
+    MUST be safe for concurrent calls.
+
+  operation do(breaker: Breaker, operation: Operation) -> ?Fault
+    precondition: operation is present; an absent operation is a caller wiring
+    error.
+    MUST panic with a message naming operation before any lock, clock, state
+    change, or operation call when operation is absent.
+    MUST reject the call with a fault distinguishable as open, without calling
+    operation, when the state is Open and the cooldown has not elapsed, or when
+    the state is HalfOpen and a probe is already in flight.
+    MUST admit the call and call operation exactly once when it is admitted,
+    returning the operation's fault unchanged, including no fault on success.
+    MUST NOT hold the breaker lock while operation runs, so operation may call
+    state or do on the same breaker.
+    MUST NOT recover from a panic raised by operation or clock: the panic
+    propagates to the caller.
+    MUST release a half-open probe slot and leave the state otherwise
+    unchanged when operation panics.
+    MUST consult the clock only when it needs the current time: once while
+    Open to test the cooldown, and once when a failed admitted call opens the
+    breaker to timestamp the opening. A closed success or below-threshold
+    failure, a half-open probe success, a rejected half-open call while a
+    probe is in flight, and a call with an absent operation MUST NOT consult
+    the clock.
+    MUST admit calls without a limit while the state is Closed.
+    MUST reset the consecutive failure count to 0 when an admitted call
+    started while Closed succeeds and the state is still Closed.
+    MUST increment the consecutive failure count when an admitted call
+    started while Closed fails, and transition to Open with an opening
+    timestamp from the clock once the count reaches the failure threshold,
+    resetting both counters.
+    MUST ignore the outcome of a call admitted while Closed when the state is
+    no longer Closed by the time the outcome is recorded, so calls admitted
+    before a transition cannot reset counters or move the opening timestamp.
+    MUST admit the first call whose clock time is not before the opening time
+    plus the cooldown as a half-open probe, transitioning to HalfOpen with
+    the probe slot held and the probe success count reset to 0.
+    MUST reject every call while Open whose clock time is before the opening
+    time plus the cooldown.
+    MUST admit at most one probe at a time while HalfOpen.
+    MUST, when a probe succeeds and the consecutive probe success count is
+    below the success threshold, stay HalfOpen and release the probe slot for
+    the next call.
+    MUST, when a probe succeeds and the consecutive probe success count
+    reaches the success threshold, transition to Closed and reset both
+    counters.
+    MUST, when a probe fails, transition to Open with a new opening timestamp
+    from the clock and reset the probe success count and the probe slot.
+    MUST be safe for concurrent do and state calls when the clock is safe;
+    all mutable state is guarded by one lock held only around admission and
+    outcome recording.
+    SHOULD let admitted operations run concurrently while Closed.
+
+  decision admit-or-reject
+    if the state is Closed
+      then admit the call as a closed call
+    else if the state is Open and now is before opened_at + cooldown
+      then reject the call with the open fault
+    else if the state is Open
+      then move to HalfOpen, reset probe successes, hold the probe slot, and
+        admit the call as the probe
+    else if the probe slot is held
+      then reject the call with the open fault
+    else hold the probe slot and admit the call as the probe
+
+  decision record-outcome
+    if the call was admitted while Closed and the state is no longer Closed
+      then ignore the outcome
+    else if the call was admitted while Closed and operation returned a fault
+      then increment failures; when failures reach the failure threshold move
+        to Open, timestamp with the clock, and reset both counters
+    else if the call was admitted while Closed
+      then reset failures
+    else if the probe returned no fault and probe successes reached the
+      success threshold
+      then release the probe slot, move to Closed, and reset both counters
+    else if the probe returned no fault
+      then release the probe slot and stay HalfOpen
+    else release the probe slot, move to Open, timestamp with the clock, and
+      reset the probe success count
+
+  sequence closed-trip-probe-recover
+    +---------+                 +---------+                 +-----------+
+    | Caller  |                 | Breaker |                 | Operation |
+    +----+----+                 +----+----+                 +-----+-----+
+         |                           |                            |
+         | do(operation)             |                            |
+         |-------------------------->|                            |
+         |                           | call while Closed          |
+         |                           |--------------------------->|
+         |                           | fault                      |
+         |                           |<---------------------------|
+         |                           | threshold reached; Open    |
+         |<--------------------------|                            |
+         | fault                     |                            |
+         |                           |                            |
+         | do(operation)             |                            |
+         |-------------------------->|                            |
+         |                           | before cooldown; reject    |
+         |<--------------------------|                            |
+         | open fault                |                            |
+         |                           |                            |
+         | clock advances past       |                            |
+         | cooldown                  |                            |
+         |                           |                            |
+         | do(operation)             |                            |
+         |-------------------------->|                            |
+         |                           | HalfOpen; admit probe      |
+         |                           |--------------------------->|
+         |                           | no fault                   |
+         |                           |<---------------------------|
+         |                           | probe success; Closed      |
+         |<--------------------------|                            |
+         | no fault                  |                            |
+
+  example zero-policy-trip-and-probe
+    policy: zero value; operation fails once then succeeds
+    => the first do fails and opens the breaker at threshold 1 with cooldown
+       0; the second do immediately moves to HalfOpen, calls operation,
+       succeeds, and closes the breaker
+
+  example success-resets-failure-count
+    policy: failure_threshold 2
+    => fail, success, fail leaves the breaker Closed because the success reset
+       the count; one more failure opens it
+
+  example open-rejects-before-cooldown
+    policy: failure_threshold 1, open_timeout 10s; clock at t0
+    => the failure at t0 opens at t0; do at t0+9s returns the open fault
+       without calling operation; do at t0+10s is admitted as the probe
+
+  example half-open-success-threshold
+    policy: success_threshold 2, open_timeout 10s
+    => after the cooldown the first probe succeeds and stays HalfOpen; the
+       second probe success closes the breaker and resets both counters
+
+  example probe-failure-reopens
+    policy: open_timeout 10s
+    => a probe at t0+10s fails and reopens at t0+10s; do at t0+19s is
+       rejected; do at t0+20s is admitted as a new probe
+
+  example probe-in-flight-rejects-concurrent-call
+    half-open probe is running
+    => a concurrent do returns the open fault without calling operation; a
+       successful probe releases the slot for the next call
+
+  example panic-releases-probe
+    half-open probe panics
+    => the panic reaches the caller unrecovered, the state stays HalfOpen,
+       and the next do is admitted as a probe
+
+  example closed-outcome-after-transition-ignored
+    a closed call starts, another call opens the breaker, then the first call
+    fails
+    => the late failure is ignored, so the opening timestamp and counters are
+       the ones set when the breaker opened

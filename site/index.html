@@ -147,6 +147,12 @@
         <span>Validated backoff, capped delays, jitter, and honest cancellation.</span>
         <span class="arrow">→</span>
       </a>
+      <a class="card" href="docs/circuit/">
+        <span class="icon-tile tile-lavender" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></span>
+        <b>Using the circuit brick</b>
+        <span>Validated policy, three states, clock-driven cooldowns, and one probe.</span>
+        <span class="arrow">→</span>
+      </a>
     </div>
   </section>
 
@@ -284,6 +290,27 @@
       </table>
     </div>
     <p><a href="docs/retry/">Read the guide →</a></p>
+  </section>
+
+  <section class="section">
+    <h2>The circuit brick</h2>
+    <p><code>circuit</code> admits calls while closed, rejects them with <code>ErrOpen</code>
+    while open, and lets one probe through after a clock-driven cooldown to decide whether to
+    close or reopen.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>what you get</th></tr>
+        <tr><td>Policy</td><td><code>FailureThreshold</code>, <code>SuccessThreshold</code>, <code>OpenTimeout</code>, <code>Clock</code></td></tr>
+        <tr><td>States</td><td>Closed admits calls, Open rejects, HalfOpen admits one probe</td></tr>
+        <tr><td>Cooldowns</td><td>Clock-driven opening timestamps checked lazily on the next call</td></tr>
+        <tr><td>Probes</td><td>Probe successes count toward closing; a failure reopens with a new timestamp</td></tr>
+        <tr><td>Tests</td><td>Injectable <code>Clock</code> advances cooldowns without sleeping</td></tr>
+        <tr><td>Rejection</td><td><code>ErrOpen</code> is distinct from operation failures and <code>ErrInvalidPolicy</code></td></tr>
+        <tr><td>Wiring errors</td><td>Invalid policies fail before a breaker exists</td></tr>
+        <tr><td>Zero dependencies</td><td>Standard library only; no global state, no other brick imported</td></tr>
+      </table>
+    </div>
+    <p><a href="docs/circuit/">Read the guide →</a></p>
   </section>
 
   <section class="section">

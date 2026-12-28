@@ -37,6 +37,7 @@
       <a href="../app/">Using the app brick</a>
       <a href="../log/">Using the log brick</a>
       <a href="../retry/">Using the retry brick</a>
+      <a href="../circuit/">Using the circuit brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -72,7 +73,8 @@
 │   ├── cfg/layers.ascii         # config precedence and sources contract
 │   ├── app/lifecycle.ascii      # shutdown and supervision contract
 │   ├── log/logging.ascii        # levels, fields, encoders, and logger seam
-│   └── retry/retry.ascii        # backoff schedule and attempt loop contract
+│   ├── retry/retry.ascii        # backoff schedule and attempt loop contract
+│   └── circuit/circuit.ascii    # breaker states, cooldowns, and probes contract
 ├── internal/
 │   └── yaml/                    # YAML subset parser shared inside the module
 ├── pkg/cli/                    # the cli brick
@@ -92,6 +94,7 @@
 ├── pkg/cfg/                    # the cfg brick: layers, sources, tree, binding
 ├── pkg/app/                    # the app brick: signals, group, supervisor
 ├── pkg/retry/                  # the retry brick: policy, backoff, attempt loop
+├── pkg/circuit/                # the circuit brick: policy, states, probes
 ├── pkg/log/                    # the log brick
 │   ├── log.go                  # Level, Format, Options, Logger, New, With, Err
 │   ├── field.go                # field constructors, value kinds, text and JSON forms
@@ -105,7 +108,8 @@
 │   ├── cfg/main.go             # layered config example
 │   ├── app/main.go             # supervised lifecycle example
 │   ├── log/main.go             # structured logging example
-│   └── retry/main.go           # backoff retry example
+│   ├── retry/main.go           # backoff retry example
+│   └── circuit/main.go         # circuit breaker example
 ├── Makefile                    # build, test, vet, fmt, check, site targets
 ├── go.mod                      # module github.com/brickbay/bricks-go
 └── README.md</pre></div>
@@ -130,9 +134,11 @@
         <tr><td>Log behavior contract</td><td><code>ascii/log/logging.ascii</code></td></tr>
         <tr><td>Retry policy and attempt loop</td><td><code>pkg/retry/retry.go</code></td></tr>
         <tr><td>Retry behavior contract</td><td><code>ascii/retry/retry.ascii</code></td></tr>
-        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code>, <code>pkg/cfg/brick.json</code>, <code>pkg/app/brick.json</code>, <code>pkg/log/brick.json</code>, <code>pkg/retry/brick.json</code></td></tr>
+        <tr><td>Circuit breaker states and probes</td><td><code>pkg/circuit/circuit.go</code></td></tr>
+        <tr><td>Circuit behavior contract</td><td><code>ascii/circuit/circuit.ascii</code></td></tr>
+        <tr><td>Brick metadata and failure modes</td><td><code>pkg/cli/brick.json</code>, <code>pkg/cfg/brick.json</code>, <code>pkg/app/brick.json</code>, <code>pkg/log/brick.json</code>, <code>pkg/retry/brick.json</code>, <code>pkg/circuit/brick.json</code></td></tr>
         <tr><td>User-facing docs source</td><td><code>README.md</code>, <code>pkg/*/README.md</code>, <code>site/</code></td></tr>
-        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code>, <code>examples/cfg</code>, <code>examples/app</code>, <code>examples/log</code>, <code>examples/retry</code></td></tr>
+        <tr><td>Examples and smoke binaries</td><td><code>examples/hello</code>, <code>examples/subcommands</code>, <code>examples/cfg</code>, <code>examples/app</code>, <code>examples/log</code>, <code>examples/retry</code>, <code>examples/circuit</code></td></tr>
         <tr><td>Tests</td><td><code>pkg/*/*_test.go</code>, <code>site/site_test.go</code></td></tr>
         <tr><td>CI and Pages workflows</td><td><code>.github/workflows/ci.yml</code>, <code>.github/workflows/pages.yml</code></td></tr>
       </table>

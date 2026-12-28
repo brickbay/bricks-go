@@ -1,0 +1,33 @@
+{
+  "name": "circuit",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/circuit",
+  "spec": "1.x",
+  "when_to_use": "Apps that need a small circuit breaker around a failing operation: validated policy with zero-value defaults, closed, open, and half-open states, one half-open probe at a time, an injectable clock for deterministic cooldowns, an open error distinct from operation failures, and concurrency-safe state without a framework or global state.",
+  "failure_modes": [
+    "an invalid policy returns an error wrapping ErrInvalidPolicy that names the field and rule before any state change or clock call; fields are checked in order failure_threshold, success_threshold, open_timeout",
+    "a zero Policy is valid: the failure threshold and success threshold are 1, open_timeout 0 admits a probe as soon as the breaker is open, and a nil Clock uses the system clock",
+    "a nil operation panics naming operation before any lock, clock, state change, or operation call",
+    "closed calls are admitted without a limit and run without holding the breaker lock; a success resets the consecutive failure count, and reaching the failure threshold opens the breaker with a clock timestamp and resets both counters",
+    "the outcome of a call admitted while closed is ignored when the breaker is no longer closed by the time the outcome is recorded",
+    "a call while open before opened_at plus open_timeout returns ErrOpen without calling operation; the first call at or after that threshold moves to half-open and is admitted as the only probe",
+    "a call while half-open with a probe in flight returns ErrOpen without calling operation",
+    "a probe success below the success threshold stays half-open and releases the probe slot; reaching the success threshold closes the breaker and resets both counters; a probe failure reopens it with a new timestamp and resets the probe count and slot",
+    "operation failures are returned unchanged and are distinguishable from ErrOpen and ErrInvalidPolicy",
+    "a panic from operation or the clock propagates unrecovered; a panicking half-open probe releases its slot and leaves the state unchanged",
+    "the clock is consulted only while open to test the cooldown and when a failure opens the breaker to timestamp it; State never consults the clock or advances a cooldown",
+    "Do and State are safe for concurrent calls with all mutable state guarded by one lock"
+  ]
+}
