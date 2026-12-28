@@ -1,0 +1,339 @@
+module retry.retry
+
+# Accepted contract for the retry brick: one seam that runs an operation
+# attempt until it succeeds, the caller declines to retry, the attempt
+# ceiling is reached, or the context is canceled. It provides a validated
+# policy, exponential backoff with an optional cap, proportional jitter from
+# an injectable sample source, a context-aware wait callback, and an optional
+# predicate that marks failures as final.
+#
+# External concepts, represented as opaque handles here: Context is the
+# caller's cancellation token; Duration is a span of time; Fault is the
+# failure value an attempt returns, carrying its identity for Retryable and
+# for the caller's own error checks; Rand is a sample source returning a
+# decimal in [0, 1). The default wait blocks on a timer for the duration or
+# until the context is canceled. The default rand source is a concurrency-safe
+# system source. In Go, durations are signed 64-bit nanosecond counts, so raw
+# delays saturate at the largest representable duration, and arithmetic above
+# 2^53 nanoseconds is subject to float rounding.
+#
+# Out of scope by decision, not by omission: circuit breakers, rate limiting,
+# hedging or parallel attempts, retry budgets shared across calls, deadline
+# extension, logging or metrics hooks, per-attempt timeouts, persistent retry
+# state, and importing another brick. An app that reads retry settings from
+# cfg or cli parses them itself and passes a Policy value in.
+
+type Context = Text
+
+type Duration = Text
+
+type Fault = Text
+
+type Sample = Decimal
+
+type Attempt = (Context) -> ?Fault
+
+type Retryable = (Fault) -> Boolean
+
+type Wait = (Context, Duration) -> ?Fault
+
+type Rand = () -> Sample
+
+type Policy = {
+  max_attempts: Integer,
+  initial: Duration,
+  max: Duration,
+  multiplier: Decimal,
+  jitter: Decimal,
+  retryable: ?Retryable,
+  wait: ?Wait,
+  rand: ?Rand
+}
+
+type PolicyFault = {
+  field: Text,
+  message: Text
+}
+
+feature Backoff
+  input: { policy: Policy, failed_attempt: Integer, sample: Sample }
+  output: { raw: Duration, wait: Duration, invalid: ?PolicyFault }
+
+  architecture backoff-schedule
+    +--------------------+   one step    +--------------------+
+    | Failed attempt k   |-------------->| Raw delay          |
+    | 1-based count      |  per earlier  | initial * m^(k-1)  |
+    +--------------------+  failure      +---------+----------+
+                                                  |
+                                                  |  cap at max if set;
+                                                  |  saturate otherwise
+                                                  v
+    +--------------------+  one sample   +--------------------+
+    | Jittered wait      |<--------------| Sample source      |
+    | raw - floor(raw *  |  only when    | [0, 1), injected   |
+    | jitter * sample)   |  jitter and   | or default         |
+    +---------+----------+  raw positive +--------------------+
+              |
+              v
+    +--------------------+
+    | Wait duration      |
+    +--------------------+
+
+  relationships none: a schedule is computed from a policy value and owns no
+  entities.
+
+  operation validate(policy: Policy) -> ?PolicyFault
+    MUST accept a zero Policy and read zero fields as: max_attempts 1,
+    multiplier 1, initial no wait, max uncapped, and jitter none.
+    MUST check fields in this order and report the first rejected field:
+    max_attempts, initial, max, multiplier, jitter.
+    MUST reject max_attempts below 0 as field "max_attempts".
+    MUST reject initial below 0 as field "initial".
+    MUST reject max below 0 as field "max".
+    MUST reject a non-finite multiplier, and a multiplier below 1 unless it
+    is exactly 0, as field "multiplier".
+    MUST reject jitter below 0, above 1, or non-finite as field "jitter".
+    MUST accept multiplier 0 as no growth, meaning the raw delay stays at
+    initial.
+    MUST NOT inspect retryable, wait, or rand, so an absent callback is
+    never invalid.
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned PolicyFault.
+
+  operation raw_delay(policy: Policy, failed_attempt: Integer) -> Duration
+    precondition: policy passes validate; results for a rejected policy are
+    unspecified.
+    MUST return 0 when initial is 0 or failed_attempt is below 1.
+    MUST start from initial, treat multiplier 0 as 1, and multiply once for
+    every earlier failed attempt, truncating to whole nanoseconds after each
+    multiplication.
+    MUST cap the result at max when max is greater than 0, including when
+    initial itself exceeds max.
+    MUST saturate at the largest representable duration instead of
+    overflowing or wrapping when max is 0.
+    MUST NOT call rand or wait.
+
+  operation jittered_wait(policy: Policy, raw: Duration, sample: Sample) -> Duration
+    precondition: policy passes validate.
+    MUST return raw unchanged when jitter is 0, raw is not positive, or
+    sample is 0.
+    MUST clamp sample below 0 to 0 and sample 1 or above to 1.
+    MUST compute the reduction as floor(raw * jitter * sample) in
+    nanoseconds and return raw minus that reduction.
+    MUST return a wait between 0 and raw inclusive, and never less than raw
+    minus floor(raw * jitter) nanoseconds.
+    MUST NOT call the policy's rand source.
+
+  algorithm wait_duration
+    1. raw = raw_delay(policy, failed_attempt)
+    2. when jitter is 0 or raw is not positive, wait is raw and no sample is
+       taken
+    3. otherwise take exactly one sample from the policy's rand source,
+       defaulting to a concurrency-safe system source
+    4. wait = jittered_wait(policy, raw, sample)
+
+  example zero-policy
+    policy: zero value, failed_attempt 1
+    => validate reports no fault, raw is 0, wait is 0, and no wait callback
+       or rand sample is used
+
+  example exponential-cap
+    policy: initial 100ms, multiplier 2, max 500ms, jitter 0
+    failed_attempt 1 => wait 100ms
+    failed_attempt 2 => wait 200ms
+    failed_attempt 3 => wait 400ms
+    failed_attempt 4 => wait 500ms
+
+  example proportional-jitter
+    policy: initial 1s, jitter 0.5, sample 0.5
+    => raw is 1s and wait is 750ms
+
+  example jitter-boundaries
+    policy: initial 1s, jitter 1
+    sample 0 => wait 1s
+    sample 1 => wait 0s
+
+  example invalid-field-order
+    policy: max_attempts -1, initial -1ns, jitter 2
+    => validate reports field "max_attempts" only, as the first rejected
+       field in declaration order
+
+feature Do
+  input: { ctx: Context, policy: Policy, attempt: Attempt }
+  output: { outcome: ?Fault }
+
+  architecture retry-loop
+    +----------------------+
+    | Caller               |
+    | Do(ctx, policy, fn)  |
+    +----------+-----------+
+               |
+               v
+    +----------------------+  rejected     +----------------------+
+    | Validate policy      |-------------->| Policy error         |
+    | before any call      |  no side      | returned at once     |
+    +----------+-----------+  effect       +----------------------+
+               | accepted
+               v
+    +----------------------+  success or   +----------------------+
+    | Attempt loop         |-------------->| Stop decision        |
+    | at most max_attempts |  failure      | retryable, context,  |
+    +----------+-----------+               | attempt ceiling      |
+               |                           +----------+-----------+
+               |                                      | retry
+               |                                      v
+               |                           +----------------------+
+               |                           | Backoff wait         |
+               |                           | wait_for, then Wait  |
+               |                           +----------+-----------+
+               |                                      |
+               |                                      | finished or
+               |                                      | interrupted
+               |                                      v
+               |                           +----------------------+
+               |                           | Next attempt or      |
+               |                           | last attempt failure |
+               |                           +----------------------+
+               v
+    +----------------------+
+    | Success, unchanged   |
+    | failure, or wrapped  |
+    | exhausted failure    |
+    +----------------------+
+
+  relationships retry-model
+    +--------+  has-a 1       +------+
+    | Policy |--------------->| Wait |
+    +--------+  default when  +------+
+    |        |  absent
+    |        |  has-a 1       +------+
+    |        +--------------->| Rand |
+    |        |  default when  +------+
+    |        |  absent
+    |        |  has-a 0..1    +-----------+
+    |        +--------------->| Retryable |
+    +--------+  absent retries +-----------+
+               every failure
+
+  operation do(ctx: Context, policy: Policy, attempt: Attempt) -> ?Fault
+    precondition: attempt is present; an absent attempt is a caller wiring
+    error.
+    MUST panic with a message naming attempt before any validation, wait, or
+    rand call when attempt is absent.
+    MUST reject a policy that validate reports invalid before calling
+    attempt, wait, or rand, and MUST return an error that names the field and
+    rule and is distinguishable from an attempt failure and from the
+    exhausted error.
+    MUST call attempt with ctx at most max_attempts times, using 1 when
+    max_attempts is 0.
+    MUST return no fault immediately when attempt returns no fault, without
+    calling wait or rand.
+    MUST stop after one attempt and return the attempt fault unchanged when
+    retryable is present and reports false for that fault, including when the
+    fault arrives on the final permitted attempt.
+    MUST return the context's cancellation error only when ctx is already
+    canceled before the first attempt, with attempt, wait, and rand never
+    called.
+    MUST stop retrying and return the last attempt fault unchanged when ctx
+    is canceled before an attempt, when ctx is canceled while attempt runs
+    and attempt fails, when ctx is canceled before the next wait, or when the
+    wait is interrupted by context cancellation or returns a non-nil result.
+    MUST NOT replace an observed attempt fault with the cancellation error or
+    with a wait error.
+    MUST stop retrying when the final permitted attempt fails and return an
+    error that names max_attempts, wraps the last attempt fault so identity
+    checks still find it, and is distinguishable from an invalid-policy
+    error.
+    MUST compute each wait with wait_for for the number of the attempt that
+    just failed, so the first failure uses the first attempt's schedule.
+    MUST call wait exactly once per positive wait, with ctx and that wait,
+    and MUST NOT call wait when the computed wait is 0.
+    MUST NOT draw a rand sample once ctx is canceled, when the computed wait
+    is 0, or when jitter is 0.
+    MUST NOT recover from a panic raised by attempt, retryable, wait, or
+    rand: the panic propagates to the caller.
+    MUST NOT mutate policy, keep state between calls, or share mutable state
+    between concurrent calls: one Policy value is safe for concurrent do
+    calls when its callbacks are safe.
+
+  operation wait_for(policy: Policy, failed_attempt: Integer) -> Duration
+    precondition: policy passes validate.
+    MUST compute raw_delay for failed_attempt.
+    MUST return raw without calling rand when raw is not positive or jitter
+    is 0.
+    MUST otherwise take exactly one sample from the policy's rand source,
+    defaulting to a concurrency-safe system source, and return
+    jittered_wait over raw and that sample.
+
+  operation default_wait(ctx: Context, delay: Duration) -> ?Fault
+    MUST return immediately without waiting when delay is not positive.
+    MUST return no fault once delay has elapsed while ctx remains active.
+    MUST return the context's cancellation error and stop waiting as soon as
+    ctx is canceled before delay elapses.
+    MUST NOT leave a timer running after returning.
+
+  decision stop-or-retry
+    if attempt returns no fault
+      then return no fault at once
+    else if retryable is present and reports false
+      then return the attempt fault unchanged
+    else if ctx is canceled
+      then return the attempt fault unchanged
+    else if this was the final permitted attempt
+      then return the exhausted error naming max_attempts and wrapping the
+        attempt fault
+    else if wait_for yields 0
+      then continue to the next attempt
+    else if wait returns nil and ctx is still active
+      then continue to the next attempt
+    else return the attempt fault unchanged
+
+  sequence retry-until-success
+    +---------+         +----+              +------+
+    | Attempt |         | Do |              | Wait |
+    +----+----+         +-+--+              +---+--+
+         |                |                     |
+         |                | caller invokes Do   |
+         |                | attempt 1           |
+         |<---------------|                     |
+         | failure        |                     |
+         |--------------->|                     |
+         |                | wait_for(1)         |
+         |                | wait(ctx, wait)     |
+         |                |-------------------->|
+         |                |<--------------------| nil
+         |                | attempt 2           |
+         |<---------------|                     |
+         | nil            |                     |
+         |--------------->|                     |
+         |                | no fault            |
+         |                |                     |
+
+  example non-retryable-is-final
+    policy: max_attempts 3, retryable rejects the failure
+    => attempt is called once, the exact failure is returned, and wait and
+       rand are never called
+
+  example attempts-exhausted
+    policy: max_attempts 2, attempt fails twice
+    => attempt is called twice, wait is called once after the first failure,
+       and the returned error names 2 attempts and wraps the second failure
+
+  example canceled-before-start
+    ctx: already canceled
+    => attempt, wait, and rand are never called and the cancellation error is
+       returned
+
+  example canceled-during-wait
+    attempt fails once, wait is interrupted by cancellation
+    => no second attempt and the first attempt failure is returned unchanged
+
+  example zero-delay-skips-wait
+    policy: max_attempts 3, initial 0, jitter 0.5
+    attempt fails twice then succeeds
+    => attempt is called three times, wait is never called, and rand is never
+       called
+
+  example panic-propagates
+    attempt panics
+    => the panic reaches the caller unrecovered

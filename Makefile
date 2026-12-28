@@ -11,6 +11,7 @@ build:
 	$(GO) build -o bin/cfg ./examples/cfg
 	$(GO) build -o bin/app ./examples/app
 	$(GO) build -o bin/log ./examples/log
+	$(GO) build -o bin/retry ./examples/retry
 
 test:
 	$(GO) test -race ./...

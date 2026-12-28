@@ -1,0 +1,31 @@
+{
+  "name": "retry",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/retry",
+  "spec": "1.x",
+  "when_to_use": "Apps that need bounded retries of a failing operation with validated exponential backoff, an optional delay cap, proportional jitter from an injectable sample source, a context-aware wait callback, and an optional predicate for final failures, without a retry framework or global state.",
+  "failure_modes": [
+    "an invalid policy returns an error wrapping ErrInvalidPolicy that names the field and rule before attempt, Wait, or Rand runs; fields are checked in order max_attempts, initial, max, multiplier, jitter",
+    "a zero Policy is valid and performs one attempt with no wait: zero max_attempts means 1, zero multiplier means no growth, zero initial skips Wait and Rand, zero max is uncapped, and zero jitter means no jitter",
+    "a nil attempt panics naming attempt before any validation, Wait, or Rand call",
+    "a failure whose Retryable predicate returns false ends the run after that attempt and returns the failure unchanged, including on the final permitted attempt",
+    "a failure on the final permitted attempt returns an error that names the attempt count as retry: <n> attempts: <failure> and wraps the last failure so identity checks still find it",
+    "a context already canceled before the first attempt returns the context error and never calls attempt, Wait, or Rand",
+    "cancellation after an observed attempt failure or during the wait stops retrying and returns the last attempt failure unchanged; a non-nil Wait result stops retrying the same way",
+    "a raw delay of 0 or jitter of 0 skips Rand and the wait, and a jittered wait of 0 still takes one Rand sample but skips Wait",
+    "raw delays truncate to whole nanoseconds after each multiplication, cap at max when set, and saturate at the largest representable duration instead of overflowing",
+    "a panic raised by attempt, Retryable, Wait, or Rand propagates to the caller unrecovered"
+  ]
+}

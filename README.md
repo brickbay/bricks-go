@@ -39,8 +39,9 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 | [`cfg`](pkg/cfg/README.md) | `github.com/brickbay/bricks-go/pkg/cfg` | Layered flat config with deterministic precedence (later layers win), per-key provenance, struct binding with defaults and `Validate`, nested trees flattened to dotted keys, env/JSON/YAML-subset/dotenv parsing, and command-path key scoping. Zero dependencies. |
 | [`app`](pkg/app/README.md) | `github.com/brickbay/bricks-go/pkg/app` | Process lifecycle: signal-driven context cancellation, a run group with first-error reporting, supervised components with start/run/stop phases, startup hooks, a drain phase bounded by an injectable clock, and observable lifecycle state. Zero dependencies. |
 | [`log`](pkg/log/README.md) | `github.com/brickbay/bricks-go/pkg/log` | Structured logging: ordered `Debug`/`Info`/`Warn`/`Error` levels, typed fields in the order given, text and JSON lines, child loggers with bound fields sharing one output lock, an injectable clock and writer, and a sticky first write failure. Zero dependencies. |
+| [`retry`](pkg/retry/README.md) | `github.com/brickbay/bricks-go/pkg/retry` | Bounded retries: validated backoff policy with exponential growth and an optional cap, proportional jitter from an injectable sample source, a context-aware wait callback, a retryable-failure predicate, and cancellation that keeps the last attempt failure visible. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, `pkg/cfg/brick.json`, `pkg/app/README.md`, `pkg/app/brick.json`, `pkg/log/README.md`, and `pkg/log/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, `ascii/cfg/layers.ascii` covers config precedence and sources, `ascii/app/lifecycle.ascii` covers shutdown and supervision, and `ascii/log/logging.ascii` covers levels, fields, encoders, and output failures.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, `pkg/cfg/brick.json`, `pkg/app/README.md`, `pkg/app/brick.json`, `pkg/log/README.md`, `pkg/log/brick.json`, `pkg/retry/README.md`, and `pkg/retry/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, `ascii/cfg/layers.ascii` covers config precedence and sources, `ascii/app/lifecycle.ascii` covers shutdown and supervision, `ascii/log/logging.ascii` covers levels, fields, encoders, and output failures, and `ascii/retry/retry.ascii` covers backoff scheduling and attempt outcomes.
 
 ## Install
 
@@ -49,6 +50,7 @@ go get github.com/brickbay/bricks-go/pkg/cli
 go get github.com/brickbay/bricks-go/pkg/cfg
 go get github.com/brickbay/bricks-go/pkg/app
 go get github.com/brickbay/bricks-go/pkg/log
+go get github.com/brickbay/bricks-go/pkg/retry
 ```
 
 The module requires Go 1.24 or newer. Bricks are imported per package and have no dependencies beyond the standard library.
@@ -81,7 +83,7 @@ func main() {
 }
 ```
 
-Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), [`examples/cfg`](examples/cfg) (layered config wired to cli flags), [`examples/app`](examples/app) (supervised component wired to cli and signals), and [`examples/log`](examples/log) (structured logging wired to cli flags).
+Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), [`examples/cfg`](examples/cfg) (layered config wired to cli flags), [`examples/app`](examples/app) (supervised component wired to cli and signals), [`examples/log`](examples/log) (structured logging wired to cli flags), and [`examples/retry`](examples/retry) (backoff retries wired to cli flags).
 
 ## Features
 
@@ -95,13 +97,14 @@ Runnable copies live in [`examples/hello`](examples/hello) (single command), [`e
 - **Documented failure modes** — `brick.json` declares capabilities, concurrency, when to use the brick, and how it fails.
 - **Supervised process lifecycle** — the [`app`](pkg/app/README.md) brick handles signals, concurrent tasks, start/run/stop phases, and a bounded drain without owning signals twice when wired with `cli`.
 - **Structured logging, no globals** — the [`log`](pkg/log/README.md) brick emits deterministic text or JSON records with ordered fields, bound-field child loggers, an injectable clock and writer, and a sticky first write failure.
+- **Bounded retries with honest cancellation** — the [`retry`](pkg/retry/README.md) brick runs attempts with exponential backoff, capped delays, proportional jitter from an injectable source, validated policies, and cancellation that returns the last real failure.
 
 ## Development
 
 ```bash
 make check       # gofmt check, go vet, go test -race
 make test
-make build       # builds examples to bin/hello, bin/subcommands, bin/cfg, bin/app, and bin/log
+make build       # builds examples to bin/hello, bin/subcommands, bin/cfg, bin/app, bin/log, and bin/retry
 make fmt
 make clean
 
@@ -128,6 +131,8 @@ bricks-go/
       lifecycle.ascii   shutdown and supervision contract
     log/
       logging.ascii     levels, fields, encoders, and logger seam
+    retry/
+      retry.ascii       backoff schedule and attempt loop contract
   internal/
     yaml/           YAML subset parser shared by pkg/cfg
   pkg/
@@ -135,12 +140,14 @@ bricks-go/
     cfg/            brick source, tests, README, manifest
     app/            brick source, tests, README, manifest
     log/            brick source, tests, README, manifest
+    retry/          brick source, tests, README, manifest
   examples/
     hello/          smoke-test binary for pkg/cli
     subcommands/    command-tree example for pkg/cli
     cfg/            layered config example for pkg/cfg
     app/            supervised lifecycle example for pkg/app
     log/            structured logging example for pkg/log
+    retry/          backoff retry example for pkg/retry
 ```
 
 Go does not require `pkg/`; this repo follows the hangarbay project layout. Binaries live under `cmd/<name>/main.go`; examples under `examples/<name>/`.
