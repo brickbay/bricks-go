@@ -8,6 +8,7 @@ all: check
 build:
 	$(GO) build -o bin/hello ./examples/hello
 	$(GO) build -o bin/subcommands ./examples/subcommands
+	$(GO) build -o bin/cfg ./examples/cfg
 
 test:
 	$(GO) test -race ./...

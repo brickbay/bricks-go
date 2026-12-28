@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the cfg brick · bricks-go docs</title>
+<meta name="description" content="Use the cfg brick to layer flags, environment variables, JSON and dotenv files, and defaults with deterministic precedence and per-key provenance.">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a class="active" href="./">Using the cfg brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / cfg</div>
+    <h1>Using the cfg brick</h1>
+    <p class="lead">Layer defaults, files, environment variables, and explicit flags with deterministic precedence and per-key provenance.</p>
+
+    <p><code>cfg</code> merges named layers of flat string values in one small package. It never
+    reads the process environment or files on its own: the app passes <code>os.Environ()</code>,
+    parsed files, and <code>cli.Args.Set()</code> in so precedence stays visible at the wiring
+    point. JSON, dotenv, and the YAML subset parser all use only the standard library.</p>
+
+    <h2 id="when-to-use-it">When to reach for the cfg brick</h2>
+    <ul>
+      <li>Flags, environment variables, config files, and defaults need one documented precedence
+      order.</li>
+      <li>You need to know which layer supplied a value when debugging or logging.</li>
+      <li>You want typed accessors with explicit errors instead of a framework or global state.</li>
+      <li>Subcommands need scoped keys such as <code>task.add.port</code> without importing the CLI
+      brick.</li>
+    </ul>
+
+    <h2 id="wire-layers">Wire layers from lowest to highest precedence</h2>
+    <p>Model the config as a struct with defaults and a <code>Validate</code> method, then bind it
+    in one call. Pass layers to <code>cfg.New</code> in order, ending with
+    <code>cfg.Flags(a.Set())</code>. A key present in a higher layer wins even when its value is
+    the empty string, so an explicit <code>--port ""</code> is never mistaken for unset:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type Config struct {
+	Host  string `cfg:"host" default:"localhost"`
+	Port  int    `cfg:"port" default:"8080"`
+	Debug bool   `cfg:"debug" default:"false"`
+}
+
+func (c Config) Validate() error {
+	if c.Port &lt; 1 || c.Port &gt; 65535 {
+		return fmt.Errorf("port %d is outside 1..65535", c.Port)
+	}
+	return nil
+}
+
+file := map[string]string{}
+if in.Config != "" {
+	var err error
+	file, err = cfg.LoadJSONFile(in.Config)
+	if err != nil {
+		return err
+	}
+}
+conf := cfg.New(
+	cfg.File(file),
+	cfg.Env(os.Environ(), cfg.EnvPrefix("APP_")),
+	cfg.Flags(a.Set()),
+)
+var c Config
+if err := conf.Bind(&amp;c); err != nil {
+	return cli.Usagef("%v", err) // exit 2 with the synopsis
+}
+fmt.Printf("listening on %s:%d\n", c.Host, c.Port)</pre></div>
+
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/cfg/main.go"><code>examples/cfg</code></a>.</p>
+
+    <h2 id="layers">Layers and precedence</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Constructor</th><th>Layer name</th><th>Purpose</th></tr>
+        <tr><td><code>Defaults(map)</code></td><td><code>defaults</code></td><td>Built-in defaults</td></tr>
+        <tr><td><code>File(map)</code></td><td><code>file</code></td><td>Values parsed from a file</td></tr>
+        <tr><td><code>Env(environ, opts...)</code></td><td><code>env</code></td><td><code>KEY=VALUE</code> entries such as <code>os.Environ()</code></td></tr>
+        <tr><td><code>Flags(map)</code></td><td><code>flags</code></td><td>Explicitly set flags, typically <code>cli.Args.Set()</code></td></tr>
+        <tr><td><code>Named(name, map)</code></td><td>given name</td><td>Any other source</td></tr>
+      </table>
+    </div>
+    <p><code>cfg.Merge(maps...)</code> is the plain-map form when provenance is not needed;
+    later maps win and the result never aliases an input. <code>cfg.New</code> panics when a
+    layer name is empty, because layer names are app wiring rather than user input.</p>
+
+    <h2 id="provenance">Provenance and low-level access</h2>
+    <p><code>Bind</code> below is the recommended way to read config into a struct. For one-off
+    values, <code>Lookup</code> returns the winning value and its source layer, and the typed
+    accessors return explicit errors without panicking on bad config:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>v, ok := conf.Lookup("port")
+// ok == true, v == cfg.Value{Value: "7000", Source: "flags"}
+
+port, err := conf.Int("port")        // missing key: cfg: missing key "port"
+if errors.Is(err, cfg.ErrMissing) {
+	// key absent from every layer
+}
+
+tags, err := conf.List("tags")       // "a,b" -> ["a", "b"]; "" -> []
+debug, err := conf.Bool("debug")     // strconv.ParseBool values
+wait, err := conf.Duration("wait")   // time.ParseDuration values
+keys := conf.Keys()                  // every key in any layer, sorted
+values := conf.Map()                 // fresh copy of merged values</pre></div>
+
+    <p>Invalid values name the key and raw value, for example
+    <code>cfg: key "port": invalid int "abc"</code>. A <code>Config</code> is immutable after
+    construction and safe for concurrent reads; mutating input maps or the map returned by
+    <code>Map()</code> does not change the cfg.</p>
+
+    <h2 id="bind">Bind into a struct</h2>
+    <p>Model a config as a struct and bind it in one call instead of accessor per key. Exported
+    fields read the key named by their <code>cfg</code> tag, or the lowercased field name when the
+    tag is omitted; <code>cfg:"-</code>" skips a field. Supported kinds are <code>string</code>,
+    <code>bool</code>, <code>int</code>, <code>time.Duration</code>, and <code>[]string</code>,
+    including named types with those underlying kinds:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type Config struct {
+	Host    string        `cfg:"host" default:"localhost"`
+	Port    int           `cfg:"port" default:"8080"`
+	Limit   int           `cfg:"limit" default:"10"`
+	Tags    []string      `cfg:"tags" default:"base,common"`
+	Debug   bool          `cfg:"debug" default:"false"`
+	Timeout time.Duration `cfg:"timeout" default:"30s"`
+}
+
+func (c Config) Validate() error {
+	if c.Port &lt; 1 || c.Port &gt; 65535 {
+		return fmt.Errorf("port %d is outside 1..65535", c.Port)
+	}
+	return nil
+}
+
+var c Config
+if err := conf.Bind(&amp;c); err != nil {
+	return cli.Usagef("%v", err) // exit 2 with the synopsis
+}</pre></div>
+    <ul>
+      <li>A field with no value in any layer falls back to its <code>default</code> tag; with
+      neither, <code>Bind</code> fails with <code>cfg: missing key "&lt;key&gt;"</code>.</li>
+      <li>Invalid values reuse the accessor messages, such as
+      <code>cfg: key "port": invalid int "abc"</code>.</li>
+      <li>A <code>Validate() error</code> method runs after binding and its error is returned
+      unchanged, so cross-field checks live in one method.</li>
+      <li>Struct fields and pointers to structs bind recursively and use their name as a dotted
+      key prefix, so nested YAML/JSON documents bind into nested structs; <code>Validate()</code>
+      runs at each level, innermost first.</li>
+      <li>Unsupported field kinds panic before any value is read: field kinds are app wiring, like
+      an empty layer name.</li>
+    </ul>
+
+    <h2 id="sources">Sources</h2>
+    <p><strong>Env.</strong> <code>cfg.Env(os.Environ(), cfg.EnvPrefix("APP_"))</code>
+    keeps entries with the exact prefix, strips it, lowercases the key, and replaces every
+    <code>_</code> with <code>.</code>: <code>APP_SERVER_PORT=8080</code> becomes
+    <code>server.port</code>. Entries without <code>=</code> and entries with an empty mapped key
+    are skipped; values stay verbatim, including empty values, and a later duplicate wins.</p>
+
+    <p><strong>JSON.</strong> <code>cfg.LoadJSONFile(path)</code> and
+    <code>cfg.ParseJSON(data)</code> parse a JSON object into flat strings. Nested objects
+    flatten with dots, number literals keep their exact text, booleans become
+    <code>"true"</code>/<code>"false"</code>, arrays of scalars are comma-joined, empty arrays
+    become <code>""</code>, and <code>null</code> values are omitted. Colliding flattened keys, a
+    non-object root, nested arrays, and trailing content are errors.</p>
+    <div class="code" data-lang="json"><span class="lang">json</span><button class="copy">copy</button><pre>{
+  "server": {"port": 8080, "debug": true},
+  "tags": ["a", "b"],
+  "none": null
+}
+
+// server.port = "8080", server.debug = "true", tags = "a,b"</pre></div>
+
+    <p><strong>YAML.</strong> <code>cfg.LoadYAMLFile(path)</code> and
+    <code>cfg.ParseYAML(data)</code> parse a documented YAML subset with a module-private
+    (<code>internal/yaml</code>), dependency-free parser: block mappings and sequences, single-line flow mappings and sequences,
+    plain and quoted scalars, comments, anchors and aliases, and <code>---</code>/<code>...</code>
+    markers. Nested mappings flatten with dots, plain scalar text is kept as written, sequences of
+    scalars are comma-joined, empty sequences become <code>""</code>, and null values are omitted.
+    Multiple documents, merge keys, complex mapping keys, tabs in indentation, block scalars,
+    tags, multi-line flow collections, colliding flattened keys, and sequences containing mappings
+    or nested sequences are errors.</p>
+
+    <p><strong>Nested trees.</strong> <code>cfg.Tree(name, values)</code> builds a layer from a
+    nested Go tree (<code>map[string]any</code>) with the same flattening rules: maps become dotted
+    keys walked in sorted order, scalars become strings (<code>time.Time</code> as RFC3339,
+    <code>time.Duration</code> as its duration text), arrays of scalars are comma-joined, and nil
+    values are omitted. Unsupported value types and colliding keys are errors.</p>
+
+    <p><strong>Dotenv-style files.</strong> <code>cfg.ParseEnvFile(data)</code> accepts
+    <code>KEY=VALUE</code> lines with LF or CRLF endings, skips blank lines and <code>#</code>
+    comments, allows a leading <code>export </code>, treats single-quoted values literally,
+    decodes newline, tab, quote, and backslash escapes in double quotes, trims unquoted values,
+    and drops a trailing comment that starts with whitespace followed by <code>#</code>. Missing
+    <code>=</code>, empty keys, unterminated quotes, and text after a closing quote report the
+    line number.</p>
+
+    <h2 id="scoping">Scope keys for subcommands</h2>
+    <p>With the CLI brick, <code>Args.Set()</code> holds unqualified flag names and
+    <code>Args.CommandPath()</code> carries the scope. <code>cfg.Key</code> joins them and
+    <code>cfg.Scope</code> prefixes a whole map, so the cfg brick never imports
+    <code>cli</code>:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>type addConfig struct {
+	Port int `cfg:"task.add.port" default:"8080"`
+}
+
+conf := cfg.New(
+	cfg.File(file),                                   // may contain task.add.port
+	cfg.Env(os.Environ()),                            // TASK_ADD_PORT -> task.add.port
+	cfg.Named("flags", cfg.Scope(a.CommandPath(), a.Set())),
+)
+var c addConfig
+if err := conf.Bind(&amp;c); err != nil {
+	return cli.Usagef("%v", err)
+}</pre></div>
+    <p>Single-command apps can skip scoping and use <code>cfg.Flags(a.Set())</code> with plain
+    keys such as <code>port</code>.</p>
+
+    <h2 id="contract">Contract and source</h2>
+    <p>The accepted behavior is in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/cfg/layers.ascii"><code>ascii/cfg/layers.ascii</code></a>.
+    Package docs and failure modes live in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/cfg/README.md"><code>pkg/cfg/README.md</code></a>
+    and <code>pkg/cfg/brick.json</code>.</p>
+
+    <div class="pager">
+      <a class="prev" href="../cli/"><span class="dir">previous</span>Using the cli brick</a>
+      <a class="next" href="../recipes/"><span class="dir">next</span>Recipes</a>
+    </div>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#wire-layers">Wire layers</a>
+      <a href="#layers">Layers and precedence</a>
+      <a href="#provenance">Provenance and access</a>
+      <a href="#bind">Bind into a struct</a>
+      <a href="#sources">Sources</a>
+      <a href="#scoping">Scope keys</a>
+      <a href="#contract">Contract</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

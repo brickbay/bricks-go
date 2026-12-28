@@ -188,7 +188,7 @@ feature Subcommands
   MUST pass a handler only its own node's Args: its flags, its provided set, its set-for-merge view, and its positional operands.
   MUST set Args.command_path to the command path of the node the handler belongs to.
   MUST NOT expose an ancestor node's flags, provided set, or operands in a descendant's Args.
-  MUST keep Args.Set keys as the unqualified flag names of the invoked node; a config brick scopes them with Args.command_path.
+  MUST keep Args.Set keys as the unqualified flag names of the invoked node; the cfg brick scopes them with Args.command_path.
 
   # Node validation order
 
@@ -400,5 +400,5 @@ feature Subcommands
 # 6. Version belongs to the root only, before any command name.
 # 7. No aliases, no prefix matching, no typo suggestions.
 # 8. Args.Set keys are unqualified node flag names; Args.command_path carries the
-#    scope for the config brick.
+#    scope for the cfg brick.
 # 9. Exit codes are resolved once from the app and apply to every node.

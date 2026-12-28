@@ -22,6 +22,7 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 - [Why bricks-go?](https://brickbay.github.io/bricks-go/docs/why/) — where it fits and what it doesn't try to be
 - [Concepts](https://brickbay.github.io/bricks-go/docs/concepts/) — bricks, seams, contracts, and the CLI pipeline
 - [Using the cli brick](https://brickbay.github.io/bricks-go/docs/cli/) — struct inputs, validation, subcommands, config layering
+- [Using the cfg brick](https://brickbay.github.io/bricks-go/docs/cfg/) — layers, precedence, provenance, env and file sources
 - [Recipes](https://brickbay.github.io/bricks-go/docs/recipes/) — copy-paste starters for common workflows
 - [Troubleshooting](https://brickbay.github.io/bricks-go/docs/troubleshooting/) — common failure modes and fixes
 - [CLI reference](https://brickbay.github.io/bricks-go/docs/reference/cli/) — parsing rules, help, exit codes, lifecycle
@@ -34,13 +35,15 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 | Brick | Import | What it does |
 | --- | --- | --- |
 | [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, subcommands, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), and injectable output. Zero dependencies. |
+| [`cfg`](pkg/cfg/README.md) | `github.com/brickbay/bricks-go/pkg/cfg` | Layered flat config with deterministic precedence (later layers win), per-key provenance, struct binding with defaults and `Validate`, nested trees flattened to dotted keys, env/JSON/YAML-subset/dotenv parsing, and command-path key scoping. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md` and `pkg/cli/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` is the contract for subcommand support.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, and `pkg/cfg/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support and `ascii/cfg/layers.ascii` covers config precedence and sources.
 
 ## Install
 
 ```text
 go get github.com/brickbay/bricks-go/pkg/cli
+go get github.com/brickbay/bricks-go/pkg/cfg
 ```
 
 The module requires Go 1.24 or newer. Bricks are imported per package and have no dependencies beyond the standard library.
@@ -73,14 +76,14 @@ func main() {
 }
 ```
 
-Runnable copies live in [`examples/hello`](examples/hello) (single command) and [`examples/subcommands`](examples/subcommands) (command tree).
+Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), and [`examples/cfg`](examples/cfg) (layered config wired to cli flags).
 
 ## Features
 
 - **Typed flags, no dependencies** — define flags with struct tags or the code-first `Flags` API; `cli` uses only the standard library.
 - **Built-in validation** — chainable rule builders, validated field types (`Name`, `Port`, `Timeout`, `Slug`, `Host`, and more), optional `validate` tags, and cross-field `Validate()`.
 - **Subcommands in the same brick** — nested command trees with per-command inputs, help, validation, and exit-code scoping.
-- **CLI-only set/unset tracking** — `Args.Provided` and `Args.Set()` report only what the user typed so a config merge brick can layer flags > env > file > defaults.
+- **CLI-only set/unset tracking** — `Args.Provided` and `Args.Set()` report only what the user typed so the [`cfg`](pkg/cfg/README.md) brick can layer flags > env > file > defaults.
 - **Standard exit codes** — 0 ok, 1 runtime or wiring error, 2 usage with the synopsis; overridable per app.
 - **Testable end to end** — `Execute(ctx, argv)` returns the exit code with injectable stdout and stderr and never calls `os.Exit`.
 - **Documented failure modes** — `brick.json` declares capabilities, concurrency, when to use the brick, and how it fails.
@@ -90,7 +93,7 @@ Runnable copies live in [`examples/hello`](examples/hello) (single command) and 
 ```bash
 make check       # gofmt check, go vet, go test -race
 make test
-make build       # builds examples to bin/hello and bin/subcommands
+make build       # builds examples to bin/hello, bin/subcommands, and bin/cfg
 make fmt
 make clean
 
@@ -111,11 +114,17 @@ bricks-go/
   ascii/
     cli/
       subcommands.ascii subcommand behavior contract
+    cfg/
+      layers.ascii      config precedence and sources contract
+  internal/
+    yaml/           YAML subset parser shared by pkg/cfg
   pkg/
     cli/            brick source, tests, README, manifest
+    cfg/            brick source, tests, README, manifest
   examples/
     hello/          smoke-test binary for pkg/cli
     subcommands/    command-tree example for pkg/cli
+    cfg/            layered config example for pkg/cfg
 ```
 
 Go does not require `pkg/`; this repo follows the hangarbay project layout. Binaries live under `cmd/<name>/main.go`; examples under `examples/<name>/`.

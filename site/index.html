@@ -123,6 +123,12 @@
         <span>Typed struct inputs, validation, subcommands, and testable handlers.</span>
         <span class="arrow">→</span>
       </a>
+      <a class="card" href="docs/cfg/">
+        <span class="icon-tile tile-blue" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></svg></span>
+        <b>Using the cfg brick</b>
+        <span>Layer defaults, files, env, and flags with provenance and typed access.</span>
+        <span class="arrow">→</span>
+      </a>
     </div>
   </section>
 
@@ -183,6 +189,26 @@
   </section>
 
   <section class="section">
+    <h2>The cfg brick</h2>
+    <p><code>cfg</code> layers defaults, files, environment variables, and explicit flags with
+    deterministic precedence, per-key provenance, struct binding with defaults and
+    <code>Validate</code>, nested trees flattened to dotted keys, and JSON/YAML/dotenv parsers.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>capability</th><th>what you get</th></tr>
+        <tr><td>Precedence</td><td>Named layers applied low to high; explicit empty values still win</td></tr>
+        <tr><td>Provenance</td><td><code>Lookup</code> reports the winning value and its source layer</td></tr>
+        <tr><td>Typed access</td><td><code>Int</code>, <code>Bool</code>, <code>Duration</code>, <code>List</code> with explicit errors</td></tr>
+        <tr><td>Sources</td><td><code>Env</code> prefix mapping, <code>ParseJSON</code>, <code>ParseYAML</code>, <code>ParseEnvFile</code></td></tr>
+        <tr><td>Scoping</td><td><code>Key</code> and <code>Scope</code> prefix keys by command path</td></tr>
+        <tr><td>Nested trees</td><td><code>cfg.Tree</code> flattens nested maps; <code>Bind</code> binds nested structs</td></tr>
+        <tr><td>Zero dependencies</td><td>Standard library only, including the YAML subset parser; immutable after construction</td></tr>
+      </table>
+    </div>
+    <p><a href="docs/cfg/">Read the guide →</a></p>
+  </section>
+
+  <section class="section">
     <h2>How it compares</h2>
     <p><code>cli</code> is deliberately narrow: one dependency-free seam for typed flags,
     validation, subcommands, help, and exit codes.</p>
@@ -220,7 +246,7 @@
       <details>
         <summary>Does the cli brick read environment variables or config files?</summary>
         <p>No. Pass <code>Args.Set()</code> (scoped by <code>Args.CommandPath()</code> for
-        subcommands) to a config merge brick so flags, env, files, and defaults layer in one place.</p>
+        subcommands) to a cfg brick so flags, env, files, and defaults layer in one place.</p>
       </details>
       <details>
         <summary>Does cli support shell completion?</summary>

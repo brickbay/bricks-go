@@ -33,6 +33,7 @@
       <a href="../concepts/">Concepts</a>
       <div class="group">guides</div>
       <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
       <a class="active" href="./">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -161,14 +162,19 @@ func main() {
 
     <h2 id="config-precedence">Config precedence with Set()</h2>
     <p>The cli brick does not read env vars or config files. Pass only explicitly set flags to a
-    config merge brick and let it apply precedence.</p>
+    cfg brick and let it apply precedence.</p>
     <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>Run: func(ctx context.Context, a cli.Args) error {
 	// flags &gt; env &gt; file &gt; defaults
-	merged := config.Merge(env, file, a.Set())
-
-	// Scope keys by command path when the app has subcommands.
-	key := strings.Join(append(a.CommandPath(), "port"), ".")
-	return run(ctx, merged, key)
+	conf := cfg.New(
+		cfg.File(file),
+		cfg.Env(os.Environ(), cfg.EnvPrefix("TASK_")),
+		cfg.Named("flags", cfg.Scope(a.CommandPath(), a.Set())),
+	)
+	var c Config
+	if err := conf.Bind(&amp;c); err != nil {
+		return cli.Usagef("%v", err)
+	}
+	return run(ctx, c)
 }</pre></div>
     <p>Use <code>a.Provided("port")</code> when a boolean answer is enough. Defaults never appear
     in <code>Set()</code>; explicit empty values stay visible.</p>
@@ -214,7 +220,7 @@ func main() {
 // task --help     → synopsis, commands (if any), flags</pre></div>
 
     <div class="pager">
-      <a class="prev" href="../cli/"><span class="dir">previous</span>Using the cli brick</a>
+      <a class="prev" href="../cfg/"><span class="dir">previous</span>Using the cfg brick</a>
       <a class="next" href="../troubleshooting/"><span class="dir">next</span>Troubleshooting</a>
     </div>
   </main>

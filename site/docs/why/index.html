@@ -33,6 +33,7 @@
       <a href="../concepts/">Concepts</a>
       <div class="group">guides</div>
       <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -75,7 +76,7 @@
       modes in <code>brick.json</code>; the <code>cli</code> brick depends only on the standard
       library.</li>
       <li><strong>Precedence boundaries.</strong> <code>Args.Set()</code> reports only explicitly
-      passed flags, so a config merge brick can decide flags &gt; env &gt; file &gt; defaults.</li>
+      passed flags, so a cfg brick can decide flags &gt; env &gt; file &gt; defaults.</li>
       <li><strong>Behavior contracts.</strong> Accepted behavior lives in <code>ascii/</code> next
       to the package, reviewable as first-class source.</li>
       <li><strong>Composition.</strong> Bricks do not import each other; apps wire them together
@@ -107,7 +108,7 @@
       <li><strong>A framework.</strong> There is no app container, code generation, or shared
       global state; bricks are ordinary Go packages.</li>
       <li><strong>A config loader.</strong> The <code>cli</code> brick does not read environment
-      variables, config files, or precedence rules; that belongs to a config merge brick.</li>
+      variables, config files, or precedence rules; that belongs to a cfg brick.</li>
       <li><strong>A shell completion layer.</strong> Completion is a deliberate non-goal for
       <code>cli</code> and belongs in a separate brick.</li>
       <li><strong>A monolith.</strong> Bricks do not import each other. If two pieces need to

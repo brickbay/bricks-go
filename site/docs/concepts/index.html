@@ -33,6 +33,7 @@
       <a class="active" href="./">Concepts</a>
       <div class="group">guides</div>
       <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -102,7 +103,7 @@
       <code>a.CommandPath()</code>.</li>
     </ul>
     <p>This is the seam for config precedence. The <code>cli</code> brick does not read
-    environment variables or config files: pass <code>a.Set()</code> to a config merge brick so
+    environment variables or config files: pass <code>a.Set()</code> to a cfg brick so
     flags &gt; env &gt; file &gt; defaults live in one place.</p>
 
     <h2 id="testable-entry-point">Testable entry point</h2>

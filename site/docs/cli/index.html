@@ -33,6 +33,7 @@
       <a href="../concepts/">Concepts</a>
       <div class="group">guides</div>
       <a class="active" href="./">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
       <a href="../recipes/">Recipes</a>
       <a href="../troubleshooting/">Troubleshooting</a>
       <div class="group">reference</div>
@@ -157,13 +158,21 @@ func main() {
 
     <h2 id="config-layering">Layer config without guessing</h2>
     <p><code>Args.Set()</code> returns only flags that appeared on the command line. Defaults are
-    absent and explicit empty values stay visible, so a config merge brick can apply precedence
+    absent and explicit empty values stay visible, so a cfg brick can apply precedence
     in one place:</p>
     <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>// flags &gt; env &gt; file &gt; defaults; only a.Set() knows what the user typed
-merged := config.Merge(env, file, a.Set())
+conf := cfg.New(
+	cfg.File(file),
+	cfg.Env(os.Environ(), cfg.EnvPrefix("APP_")),
+	cfg.Flags(a.Set()),
+)
+var c Config
+if err := conf.Bind(&amp;c); err != nil {
+	return cli.Usagef("%v", err) // Bind applies defaults and Validate
+}
 
 // On a subcommand, Set() contains only that command's flags
-key := append(a.CommandPath(), flagName)</pre></div>
+flags := cfg.Scope(a.CommandPath(), a.Set())</pre></div>
     <p>Use <code>a.Provided(name)</code> when you only need a boolean answer. Accessors panic on
     an unknown flag or mismatched type; that is app wiring, not user input.</p>
 
@@ -191,7 +200,7 @@ code := app.Execute(context.Background(), []string{"--name", "Ada"})
     <ul>
       <li><strong>Shell completion:</strong> deliberate non-goal for <code>cli</code>; use a
       dedicated brick or library.</li>
-      <li><strong>Env and config files:</strong> keep them in a config merge brick and pass
+      <li><strong>Env and config files:</strong> keep them in a cfg brick and pass
       <code>a.Set()</code> in.</li>
       <li><strong>Minimal scripts:</strong> the standard library <code>flag</code> package may be
       enough.</li>
@@ -202,7 +211,7 @@ code := app.Execute(context.Background(), []string{"--name", "Ada"})
 
     <div class="pager">
       <a class="prev" href="../concepts/"><span class="dir">previous</span>Concepts</a>
-      <a class="next" href="../recipes/"><span class="dir">next</span>Recipes</a>
+      <a class="next" href="../cfg/"><span class="dir">next</span>Using the cfg brick</a>
     </div>
   </main>
 

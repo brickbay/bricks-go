@@ -2,7 +2,7 @@
 
 A CLI brick for Go apps: typed flags with set/unset tracking, subcommands, deterministic usage and help text, standard exit codes, and a clean split between usage errors and runtime errors.
 
-It has no dependencies beyond the standard library. It does not handle environment variables, config files, or precedence rules: pass `Args.Set()` (scoped by `Args.CommandPath()` when the app has subcommands) to a config merge brick so flag precedence lives in one place.
+It has no dependencies beyond the standard library. It does not handle environment variables, config files, or precedence rules: pass `Args.Set()` (scoped by `Args.CommandPath()` when the app has subcommands) to the [`cfg`](../cfg/README.md) brick so flag precedence lives in one place.
 
 Rendered docs: [Using the cli brick](https://brickbay.github.io/bricks-go/docs/cli/) · [CLI reference](https://brickbay.github.io/bricks-go/docs/reference/cli/) · [Struct inputs](https://brickbay.github.io/bricks-go/docs/reference/struct-inputs/) · [Recipes](https://brickbay.github.io/bricks-go/docs/recipes/) · [Troubleshooting](https://brickbay.github.io/bricks-go/docs/troubleshooting/) · [Subcommand contract](https://brickbay.github.io/bricks-go/docs/contracts/).
 
@@ -303,7 +303,7 @@ func main() {
 - The first positional token at a node with children selects a child by exact name; every token after it belongs to the child. At a branch node `--` ends that node's flag parsing, the next token still selects the child, and `--` is not passed on. A lone `-` at a branch is an unknown command.
 - Flags are scoped to the node that declares them. A parent flag is accepted only before the child's name; a child flag is never accepted before the child's name and a parent flag never after it. There are no persistent or inherited flags: declare a shared flag on each node that needs it.
 - Each visited node finishes its own parsing, required-flag checks, validation, inputs binding, and `Validate()` before its child is parsed, so a parent error surfaces first and a child error prints the child's synopsis.
-- A handler receives only its own node's `Args`: its flags, provided set, `Set()`, and operands. Read parent values from the parent `Inputs` struct, which is bound when the parent node is parsed. `a.CommandPath()` returns the path (`["task", "add"]`) so a config merge brick can scope `Set()`.
+- A handler receives only its own node's `Args`: its flags, provided set, `Set()`, and operands. Read parent values from the parent `Inputs` struct, which is bound when the parent node is parsed. `a.CommandPath()` returns the path (`["task", "add"]`) so the [`cfg`](../cfg/README.md) brick can scope `Set()` with `cfg.Scope`.
 - A leaf node requires `Run`. A node with children may leave `Run` nil: a bare invocation is `error: missing command` (exit 2, that node's synopsis). With `Run` set, a bare invocation runs it with no operands. A node with children cannot declare `Operands`.
 - An unmatched command name at a branch is `error: unknown command "<name>"` (exit 2, that node's synopsis). There is no prefix matching, no aliasing, and no typo suggestion.
 - The whole tree is validated before parsing: duplicate sibling names, empty or invalid names, the reserved name `help` at every level, a leaf without `Run`, a branch with `Operands`, `Inputs` together with `Flags`, and the usual flag rules per node. Wiring errors name the command path: `error: invalid app: task remote add: ...`.
@@ -350,7 +350,7 @@ Versions inspected from the Go module proxy in December 2026: Cobra `v1.10.2` wi
 
 No other Go CLI library ships this combination in one small, dependency-free package:
 
-1. **CLI-only set/unset tracking.** `Provided` and `Set()` report exactly what the user typed; explicit empty values stay visible and defaults never appear. A config brick can then layer flags > env > file > defaults without guessing. Cobra exposes `Changed` per flag, urfave/cli's `IsSet` folds in env and file sources, and Kong, ff, and go-arg resolve env and defaults into final values with no CLI-only view.
+1. **CLI-only set/unset tracking.** `Provided` and `Set()` report exactly what the user typed; explicit empty values stay visible and defaults never appear. `pkg/cfg` can then layer flags > env > file > defaults without guessing. Cobra exposes `Changed` per flag, urfave/cli's `IsSet` folds in env and file sources, and Kong, ff, and go-arg resolve env and defaults into final values with no CLI-only view.
 2. **Typed, built-in validation.** `Validate(func(string) error)` and chainable `Rules(*cli.StringRules)` methods on field types are checked when the app is wired, so a mismatch is an app error, not a runtime surprise. Built-in validated types cover common inputs (`Name`, `Timeout`, `Port`, `Host`, `Slug`, `Identifier`, and more), and plain `validate` tags remain available. Cobra, ff, and stdlib need custom `flag.Value` plumbing or post-parse checks; urfave/cli, Kong, and go-flags each cover only part of the surface.
 3. **Standard exit codes, built in.** 0 ok, 1 runtime or wiring error, 2 usage with the synopsis, overridable per app. Usage errors are a distinct error type that works from `Run` too, so domain checks get the same treatment as parse errors. Only go-arg comes close (0 and 2, but no usage/runtime split).
 4. **Testable end to end.** `Execute(ctx, argv)` returns the exit code with injectable stdout and stderr; the library never calls `os.Exit`.
@@ -374,7 +374,7 @@ Legend: `✓` supported or built in · `◐` partial, opt-in, or needs a qualifi
 | Testable without `os.Exit` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ injectable |
 | Subcommands | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Shell completion | ✗* | ✗ | ✓ | ✓ | ✗ | ◐ protocol | ✗ | ✗ |
-| Env / config layering | ✗* config brick | ✗ | ◐ Viper | ◐ env only | ✓ env + config | ◐ env + INI | ✓ built in | ◐ env only |
+| Env / config layering | ✗* cfg brick | ✗ | ◐ Viper | ◐ env only | ✓ env + config | ◐ env + INI | ✓ built in | ◐ env only |
 | Zero runtime dependencies | ✓ | ✓ | ✗ pflag, mousetrap | ✓ Go 1.26 | ✓ | ✗ x/sys | ◐ core only | ✗ go-scalar |
 
 Notes on the qualifiers:
