@@ -1,0 +1,34 @@
+{
+  "name": "health",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/health",
+  "spec": "1.x",
+  "when_to_use": "Apps that need readiness or liveness probes over named checks with an aggregate status, an optional per-check timeout bounded by an injectable clock, an optional cached report from an injectable clock, registration that clears stale reports, and concurrency-safe state without a framework or global state.",
+  "failure_modes": [
+    "an invalid policy returns an error wrapping ErrInvalidPolicy that names the field and rule before any clock call; fields are checked in order timeout, ttl",
+    "a zero Policy is valid: timeout 0 means no per-check timeout, ttl 0 means reports are never cached, and a nil Clock uses the system clock",
+    "New returns an empty registry without calling the clock, and registries constructed from one Policy value share no state",
+    "Register rejects an empty name, a nil check, and a duplicate name with an error wrapping ErrInvalidCheck that names the input and rule, in that order, and changes nothing on rejection",
+    "a successful Register appends the check in registration order and clears any cached report so the next check reruns",
+    "a nil context panics naming context before any clock call",
+    "with positive ttl the clock current time is observed once per Check call; a cached report whose expiry is after that observation is returned as a copy without running checks, and a fresh probe result is cached with expiry at the observed start time plus ttl regardless of status",
+    "a check whose context is already done is not invoked and records the context error without creating a timer",
+    "with positive timeout each started check gets exactly one clock timer and a cancelable derived context; the first of checker result, timer firing, or parent cancellation wins, and a timed-out checker is not waited for",
+    "a timed-out result wraps ErrTimeout and names the timeout, and a parent-canceled result carries the context error",
+    "a checker panic is recovered and reported as an unhealthy result wrapping ErrPanic that names the check and panic value, and never propagates",
+    "a panic from the clock propagates unrecovered and leaves checks and any cached report unchanged",
+    "Check is safe for concurrent register and check calls with checks, generation, and cached report guarded by one lock; checkers run without the lock so concurrent uncached probes may run checkers concurrently, and a probe stores its result only when no successful register happened since its snapshot"
+  ]
+}

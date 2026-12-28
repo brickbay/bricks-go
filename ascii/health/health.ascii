@@ -1,0 +1,331 @@
+module health.health
+
+# Accepted contract for the health brick: one probe registry seam that stores
+# named checks, runs them on demand with an optional per-check timeout, and
+# reports an aggregate health status. It provides a validated policy with
+# zero-value meanings, an optional cached report from an injectable clock,
+# clock-driven timeouts, and concurrency-safe state guarded by one lock.
+#
+# External concepts, represented as opaque handles here: Time is an instant
+# supplied by a clock; Duration is a span of time; Fault is a failure value
+# returned by an operation, carrying its identity for the caller's error
+# checks; Context is a cancellation and deadline scope supplied by the caller;
+# Event is a signal that a timer has fired; Clock is a source of the current
+# time and of one-shot timers and defaults to a concurrency-safe system clock.
+# Probe caching assumes the clock is non-decreasing; a backward jump can
+# extend the cached report lifetime.
+#
+# Out of scope by decision, not by omission: HTTP handlers, serialization or
+# response formats, background probing or refresh goroutines, parallel check
+# execution, per-check timeouts different from the policy timeout, retries,
+# metrics or logging hooks, degradation severities beyond healthy and
+# unhealthy, persistent or cross-process state, and importing another brick.
+# An app that reads health settings from cfg or cli parses them itself and
+# passes a Policy value in.
+
+type Time = Text
+
+type Duration = Text
+
+type Fault = Text
+
+type Context = Text
+
+type Event = Text
+
+type Clock = {
+  now: () -> Time,
+  new_timer: (timeout: Duration) -> Timer
+}
+
+type Timer = {
+  done: () -> Event,
+  stop: () -> None
+}
+
+type Policy = {
+  timeout: Duration,
+  ttl: Duration,
+  clock: ?Clock
+}
+
+type PolicyFault = {
+  field: Text,
+  message: Text
+}
+
+enum Status
+  Healthy
+  Unhealthy
+
+type Checker = {
+  check: (context: Context) -> ?Fault
+}
+
+type CheckResult = {
+  name: Text,
+  status: Status,
+  err: ?Fault
+}
+
+type Report = {
+  status: Status,
+  checks: List<CheckResult>
+}
+
+type Registry = {
+  policy: Policy
+}
+
+feature Configuration
+  input: Policy
+  output: ?PolicyFault
+
+  architecture policy-validation
+    +-------------------+   checked in    +---------------------+
+    | Policy value      |---------------->| Accepted policy     |
+    | caller-supplied   |  field order    | timeout and ttl     |
+    +-------------------+                 +---------------------+
+             |
+             | rejected field
+             v
+    +-------------------+
+    | PolicyFault       |
+    | field + message   |
+    +-------------------+
+
+  relationships none: a policy is an immutable value validated before a
+  registry exists; it owns no entities.
+
+  operation validate(policy: Policy) -> ?PolicyFault
+    MUST accept a zero Policy and read zero fields as: timeout 0 means no
+    per-check timeout, ttl 0 means no report caching, and clock the system
+    clock.
+    MUST check fields in this order and report the first rejected field:
+    timeout, ttl.
+    MUST reject timeout below 0 as field "timeout".
+    MUST reject ttl below 0 as field "ttl".
+    MUST NOT inspect clock, so an absent clock is never invalid.
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned PolicyFault.
+
+  algorithm effective_policy
+    1. timeout is timeout, where 0 means no per-check timeout
+    2. ttl is ttl, where 0 means no report is cached
+    3. clock is the policy clock, defaulting to a concurrency-safe system
+       clock that supplies both the current time and one-shot timers
+
+  example zero-policy
+    policy: zero value
+    => validate reports no fault, per-check timeouts are disabled, reports
+       are not cached, and the clock is the system clock
+
+  example invalid-field-order
+    policy: timeout -1ns, ttl -1ns
+    => validate reports field "timeout" only, as the first rejected field
+       in declaration order
+
+feature Registry
+  input: { policy: Policy, name: Text, check: ?Checker, context: Context }
+  output: { registry: Registry, fault: ?Fault, report: Report }
+
+  architecture probe-registry
+    +-------------------+   register     +----------------------+
+    | Caller            |--------------->| Registry             |
+    | app or probe      |  named check   | checks in order      |
+    +---------+---------+                +----------+-----------+
+              |                                   |
+              | check(context)                    | run each check
+              v                                   v
+    +-------------------+   result       +----------------------+
+    | Report            |<---------------| Checker plus Clock   |
+    | status + results  |  fresh/cached  | timeout and cache    |
+    +-------------------+                +----------------------+
+
+  relationships registry-model
+    +----------+  has-a 1          +--------+
+    | Registry |------------------>| Policy |
+    +----------+  fixed at new     +--------+
+    |          |  has-a 1          +-------+
+    |          +------------------>| Clock |
+    |          |  default when     +-------+
+    |          |  absent
+    |          |  composition 0..* +---------+
+    |          +------------------>| Checker |
+    |          |  in order, each   +---------+
+    |          |  until cleared
+    |          |  has-a 0..1       +--------+
+    |          +------------------>| Report |
+    +----------+  cached copy      +--------+
+
+  operation new(policy: Policy) -> (Registry, ?PolicyFault)
+    MUST validate policy using validate before constructing a registry.
+    MUST return no registry and the PolicyFault when policy is rejected.
+    MUST return an empty registry with the effective timeout, ttl, and clock
+    when policy is accepted.
+    MUST NOT call the clock before returning a registry.
+    MUST keep all mutable state inside one registry: registries constructed
+    from one Policy value share no state.
+
+  operation register(registry: Registry, name: Text, check: ?Checker) -> ?Fault
+    MUST check inputs in this order and report the first rejected input:
+    name, check, duplicate name.
+    MUST reject an empty name as field "name".
+    MUST reject an absent check as field "check".
+    MUST reject a name already registered as field "name".
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned fault, wrapping ErrInvalidCheck.
+    MUST NOT change checks or the cached report when an input is rejected.
+    MUST append an accepted check at the end of the registration order.
+    MUST clear any cached report when a check is accepted.
+    MUST be safe for concurrent calls with other register and check calls.
+
+  operation check(registry: Registry, context: Context) -> Report
+    MUST panic naming context when context is nil, before any clock call.
+    MUST, when ttl is 0, run the registered checks without consulting the
+    clock for the current time.
+    MUST, when ttl is positive, observe the clock current time exactly once at
+    the start of check.
+    MUST, when ttl is positive and a cached report exists whose expiry time
+    is after the observed time, return a copy of the cached report without
+    running checks or creating timers.
+    MUST, when ttl is positive and no cached report is fresh, run the
+    registered checks and store a copy of the resulting report with expiry
+    time equal to the observed start time plus ttl, regardless of report
+    status.
+    MUST return a report whose checks slice shares no mutable backing array
+    with any cached report, so caller mutations never affect later reports.
+    MUST run registered checks one at a time in registration order.
+    MUST, before starting a check, observe an already-done context and skip
+    invoking the checker, recording an Unhealthy result with err equal to the
+    context error and creating no timer.
+    MUST, when timeout is 0, invoke the checker synchronously with context,
+    create no timer, and record Healthy with no error when it returns no
+    fault, or Unhealthy with the returned fault unchanged otherwise.
+    MUST, when timeout is positive, derive a cancelable context from context,
+    create exactly one timer for the timeout through the clock, invoke the
+    checker in a separate goroutine with the derived context, and wait for the
+    first of the checker result, the timer firing, or the parent context
+    being done.
+    MUST, when a timed check returns a result before timeout or parent
+    cancellation, stop the timer, cancel the derived context, and record
+    Healthy with no error when the checker returns no fault, or Unhealthy
+    with the returned fault unchanged otherwise.
+    MUST, when the timer fires first, cancel the derived context and record
+    an Unhealthy result whose error wraps ErrTimeout and names the timeout;
+    the registry MUST NOT wait for the checker to return.
+    MUST, when the parent context is done first, stop the timer, cancel the
+    derived context, and record an Unhealthy result whose error equals the
+    context error.
+    MUST recover a panic raised by a checker, record an Unhealthy result
+    whose error wraps ErrPanic and names the check and panic value, and never
+    propagate the panic.
+    MUST aggregate status as Healthy when every result is Healthy, including
+    an empty registry, and Unhealthy when any result is Unhealthy.
+    MUST include one result per registered check at snapshot time in
+    registration order, carrying that check name.
+    MUST propagate a panic raised by the clock unrecovered and leave checks
+    and any cached report unchanged.
+    MUST be safe for concurrent check and register calls with the checks
+    list, generation counter, and cached report guarded by one lock.
+    MUST run checkers and timers without holding that lock, so concurrent
+    uncached check calls may run checkers concurrently.
+    MUST store a probe result only when no successful register call has
+    occurred since the probe snapshotted the checks; concurrent probes may
+    both store, with the last store winning.
+
+  decision probe-flow
+    if context is nil
+      then panic naming context
+    else if ttl is positive and a cached report is fresh at the observed time
+      then return a copy of the cached report
+    else snapshot checks, generation, timeout, and clock
+      for each check in registration order
+        if context is already done
+          then record Unhealthy with the context error
+        else if timeout is 0
+          then invoke the checker with context and record its outcome
+        else derive a cancelable context and start one timer
+          if checker returns first
+            then stop the timer and record its outcome
+          else if timer fires first
+            then cancel and record an Unhealthy timeout error
+          else
+            stop the timer, cancel, and record the context error
+      aggregate Healthy only when every result is Healthy
+      if ttl is positive and the generation is unchanged
+        then store a copy with expiry at the observed start time plus ttl
+      return the report
+
+    +--------+                +----------+                +---------+                 +-------+
+    | Caller |                | Registry |                | Checker |                 | Clock |
+    +----+---+                +-----+----+                +----+----+                 +---+---+
+            |                          |                           |                          |
+            |                          |                           |                          | check(context)
+            |-------------------------->
+                                       |------------------------------------------------------> now() when ttl is positive
+                                       |------------------------------------------------------< t0
+                                       |------------------------------------------------------> new_timer(timeout)
+                                       |------------------------------------------------------< timer
+            |                          |                           |                          | invoke the slow checker with a
+            |                          |                           |                          | derived cancelable context
+                                       |--------------------------->
+                                       |---------------------------< nil fault
+                                       |------------------------------------------------------> stop the timer
+            |                          |                           |                          | cancel the derived context
+            |--------------------------< Healthy result
+
+  example zero-policy
+    policy: zero value; checks: alpha returns no fault, beta returns fault "down"
+    register(alpha), register(beta), check(context)
+    => report status is Unhealthy; alpha is Healthy with no error; beta is
+       Unhealthy with error "down"; the clock is never consulted for time or
+       timers
+
+  example all-healthy
+    policy: timeout 1s; checks: db returns no fault, cache returns no fault
+    check(context)
+    => report status is Healthy; both results are Healthy in registration
+       order; one timer was created per check and each was stopped
+
+  example timeout
+    policy: timeout 10s; check: slow blocks until its context is canceled
+    timer fires at 10s before slow returns
+    => report status is Unhealthy; slow result is Unhealthy with an error
+       wrapping ErrTimeout; the derived context passed to slow is canceled;
+       check returns without waiting for slow to return
+
+  example parent-canceled
+    policy: timeout 0; checks: alpha returns no fault, beta returns no fault
+    context is canceled before check starts
+    => neither checker is invoked; both results are Unhealthy with the
+       context error; report status is Unhealthy; no timer is created
+
+  example cached-report
+    policy: ttl 30s; clock at t0; check: alpha returns no fault
+    check at t0, check at t0+29s, check at t0+30s
+    => the first and third checks invoke alpha; the second returns a copy of
+       the first report; the cache expiry is t0+30s; alpha runs twice in
+       total; the clock current time is observed once per check call
+
+  example register-clears-cache
+    policy: ttl 30s; clock at t0
+    register(alpha), check at t0, register(beta), check at t0+1s
+    => the second register clears the cached report, so the second check
+       invokes both alpha and beta and stores a new report expiring at
+       t0+1s+30s
+
+  example checker-panic
+    policy: timeout 1s; check: boom panics with "kaput"
+    check(context)
+    => report status is Unhealthy; boom result is Unhealthy with an error
+       wrapping ErrPanic and naming boom and "kaput"; check does not panic
+
+  # Concurrency and safety
+
+  MUST keep all mutable checks, generation, and cached report state guarded
+  by one lock.
+  MUST NOT hold that lock while invoking a checker, waiting for a timer, or
+  calling the clock.
+  MUST propagate a panic raised by the clock unrecovered; the panic leaves
+  checks and any cached report unchanged.

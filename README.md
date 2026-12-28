@@ -43,8 +43,9 @@ Full docs live at **[brickbay.github.io/bricks-go](https://brickbay.github.io/br
 | [`circuit`](pkg/circuit/README.md) | `github.com/brickbay/bricks-go/pkg/circuit` | Circuit breaker: validated policy with zero-value defaults, closed, open, and half-open states, one probe at a time after an injectable-clock cooldown, an open error distinct from operation failures, and concurrency-safe state. Zero dependencies. |
 | [`ratelimit`](pkg/ratelimit/README.md) | `github.com/brickbay/bricks-go/pkg/ratelimit` | Token bucket rate limiter: validated policy with zero-value defaults, full starting burst, batched refills capped at burst, a non-blocking `Allow`, a context-aware `Wait` with an injectable wait callback, and an injectable clock. Zero dependencies. |
 | [`cache`](pkg/cache/README.md) | `github.com/brickbay/bricks-go/pkg/cache` | In-memory key/value cache: validated policy with zero-value defaults, optional fixed TTL and capacity, lazy expiry from an injectable clock, least-recently-used eviction, expired-entry cleanup before eviction, and concurrency-safe state. Zero dependencies. |
+| [`health`](pkg/health/README.md) | `github.com/brickbay/bricks-go/pkg/health` | Probe registry: validated policy with zero-value defaults, named checks run in registration order with an aggregate status, optional per-check timeout via injectable clock timers, optional cached reports, registration that clears stale reports, panic recovery, and concurrency-safe state. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, `pkg/cfg/brick.json`, `pkg/app/README.md`, `pkg/app/brick.json`, `pkg/log/README.md`, `pkg/log/brick.json`, `pkg/retry/README.md`, `pkg/retry/brick.json`, `pkg/circuit/README.md`, `pkg/circuit/brick.json`, `pkg/ratelimit/README.md`, `pkg/ratelimit/brick.json`, `pkg/cache/README.md`, and `pkg/cache/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, `ascii/cfg/layers.ascii` covers config precedence and sources, `ascii/app/lifecycle.ascii` covers shutdown and supervision, `ascii/log/logging.ascii` covers levels, fields, encoders, and output failures, `ascii/retry/retry.ascii` covers backoff scheduling and attempt outcomes, `ascii/circuit/circuit.ascii` covers breaker states, cooldowns, and probes, `ascii/ratelimit/ratelimit.ascii` covers token bucket refills, admission, and waits, and `ascii/cache/cache.ascii` covers expiry, eviction, and clock boundaries.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md`, `pkg/cli/brick.json`, `pkg/cfg/README.md`, `pkg/cfg/brick.json`, `pkg/app/README.md`, `pkg/app/brick.json`, `pkg/log/README.md`, `pkg/log/brick.json`, `pkg/retry/README.md`, `pkg/retry/brick.json`, `pkg/circuit/README.md`, `pkg/circuit/brick.json`, `pkg/ratelimit/README.md`, `pkg/ratelimit/brick.json`, `pkg/cache/README.md`, `pkg/cache/brick.json`, `pkg/health/README.md`, and `pkg/health/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` covers subcommand support, `ascii/cli/completion.ascii` covers optional shell completion, `ascii/cfg/layers.ascii` covers config precedence and sources, `ascii/app/lifecycle.ascii` covers shutdown and supervision, `ascii/log/logging.ascii` covers levels, fields, encoders, and output failures, `ascii/retry/retry.ascii` covers backoff scheduling and attempt outcomes, `ascii/circuit/circuit.ascii` covers breaker states, cooldowns, and probes, `ascii/ratelimit/ratelimit.ascii` covers token bucket refills, admission, and waits, `ascii/cache/cache.ascii` covers expiry, eviction, and clock boundaries, and `ascii/health/health.ascii` covers checks, timeouts, caching, and panic recovery.
 
 ## Install
 
@@ -57,6 +58,7 @@ go get github.com/brickbay/bricks-go/pkg/retry
 go get github.com/brickbay/bricks-go/pkg/circuit
 go get github.com/brickbay/bricks-go/pkg/ratelimit
 go get github.com/brickbay/bricks-go/pkg/cache
+go get github.com/brickbay/bricks-go/pkg/health
 ```
 
 The module requires Go 1.24 or newer. Bricks are imported per package and have no dependencies beyond the standard library.
@@ -89,7 +91,7 @@ func main() {
 }
 ```
 
-Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), [`examples/cfg`](examples/cfg) (layered config wired to cli flags), [`examples/app`](examples/app) (supervised component wired to cli and signals), [`examples/log`](examples/log) (structured logging wired to cli flags), [`examples/retry`](examples/retry) (backoff retries wired to cli flags), [`examples/circuit`](examples/circuit) (a circuit breaker wired to cli flags), [`examples/ratelimit`](examples/ratelimit) (a token bucket limiter wired to cli flags), and [`examples/cache`](examples/cache) (an in-memory cache wired to cli flags).
+Runnable copies live in [`examples/hello`](examples/hello) (single command), [`examples/subcommands`](examples/subcommands) (command tree), [`examples/cfg`](examples/cfg) (layered config wired to cli flags), [`examples/app`](examples/app) (supervised component wired to cli and signals), [`examples/log`](examples/log) (structured logging wired to cli flags), [`examples/retry`](examples/retry) (backoff retries wired to cli flags), [`examples/circuit`](examples/circuit) (a circuit breaker wired to cli flags), [`examples/ratelimit`](examples/ratelimit) (a token bucket limiter wired to cli flags), [`examples/cache`](examples/cache) (an in-memory cache wired to cli flags), and [`examples/health`](examples/health) (a health probe registry wired to cli flags).
 
 ## Features
 
@@ -107,13 +109,14 @@ Runnable copies live in [`examples/hello`](examples/hello) (single command), [`e
 - **Circuit breaking without globals** — the [`circuit`](pkg/circuit/README.md) brick opens after consecutive failures, rejects calls during a clock-driven cooldown, admits one half-open probe, and distinguishes `ErrOpen` from operation failures.
 - **Rate limiting with testable waits** — the [`ratelimit`](pkg/ratelimit/README.md) brick runs a validated token bucket with batched refills, a non-blocking `Allow`, cancellation-aware `Wait`, and injectable clock and wait callbacks.
 - **Bounded caching with deterministic expiry** — the [`cache`](pkg/cache/README.md) brick stores string entries with an optional TTL and capacity, removes expired entries before LRU eviction, and reads time through an injectable clock.
+- **Probes with bounded checks and cached reports** — the [`health`](pkg/health/README.md) brick runs named checks with an aggregate status, per-check timeouts from injectable timers, an optional cached report cleared on registration, and panic recovery.
 
 ## Development
 
 ```bash
 make check       # gofmt check, go vet, go test -race
 make test
-make build       # builds examples to bin/hello, bin/subcommands, bin/cfg, bin/app, bin/log, bin/retry, bin/circuit, bin/ratelimit, and bin/cache
+make build       # builds examples to bin/hello, bin/subcommands, bin/cfg, bin/app, bin/log, bin/retry, bin/circuit, bin/ratelimit, bin/cache, and bin/health
 make fmt
 make clean
 
@@ -148,6 +151,8 @@ bricks-go/
       ratelimit.ascii   token bucket refills, admission, and waits contract
     cache/
       cache.ascii       TTL, LRU eviction, and clock boundaries contract
+    health/
+      health.ascii      checks, timeouts, caching, and panic recovery contract
   internal/
     backoff/        shared backoff schedule and context-aware wait for bricks
     clock/          shared time and timer seams for bricks
@@ -161,6 +166,7 @@ bricks-go/
     circuit/        brick source, tests, README, manifest
     ratelimit/      brick source, tests, README, manifest
     cache/          brick source, tests, README, manifest
+    health/         brick source, tests, README, manifest
   examples/
     hello/          smoke-test binary for pkg/cli
     subcommands/    command-tree example for pkg/cli
@@ -171,6 +177,7 @@ bricks-go/
     circuit/        circuit breaker example
     ratelimit/      token bucket limiter example
     cache/          in-memory cache example
+    health/         health probe example
 ```
 
 Go does not require `pkg/`; this repo follows the hangarbay project layout. Binaries live under `cmd/<name>/main.go`; examples under `examples/<name>/`.
