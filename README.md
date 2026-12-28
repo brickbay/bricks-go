@@ -10,9 +10,9 @@ Each brick is a small, dependency-light Go package behind one seam, with a manif
 
 | Brick | Import | What it does |
 | --- | --- | --- |
-| [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), and injectable output. Zero dependencies. |
+| [`cli`](pkg/cli/README.md) | `github.com/brickbay/bricks-go/pkg/cli` | Typed flags from struct inputs or code, subcommands, chainable rule builders, built-in validated field types, CLI-only set/unset tracking, deterministic help, standard exit codes (0 ok, 1 runtime or wiring, 2 usage), and injectable output. Zero dependencies. |
 
-Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md` and `pkg/cli/brick.json`.
+Each brick keeps its documentation and metadata next to its code: `pkg/cli/README.md` and `pkg/cli/brick.json`. Behavior contracts live under `ascii/`; `ascii/cli/subcommands.ascii` is the contract for subcommand support.
 
 ## Install
 
@@ -28,10 +28,14 @@ bricks-go/
     workflows/ci.yml CI matrix and race tests
   go.mod            module github.com/brickbay/bricks-go
   Makefile          build, test, vet, fmt, check
+  ascii/
+    cli/
+      subcommands.ascii subcommand behavior contract
   pkg/
     cli/            brick source, tests, README, manifest
   examples/
     hello/          smoke-test binary for pkg/cli
+    subcommands/    command-tree example for pkg/cli
 ```
 
 Go does not require `pkg/`; this repo follows the hangarbay project layout. Binaries live under `cmd/<name>/main.go`; examples under `examples/<name>/`.
@@ -45,7 +49,7 @@ Add `pkg/<name>/` with the package, tests, `README.md`, and `brick.json`, then l
 ```text
 make check    # gofmt check, go vet, go test -race
 make test
-make build    # builds examples/hello to bin/hello
+make build    # builds examples to bin/hello and bin/subcommands
 make fmt
 make clean
 ```

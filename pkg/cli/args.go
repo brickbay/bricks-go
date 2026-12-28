@@ -7,14 +7,16 @@ import (
 	"time"
 )
 
-// Args holds the parsed flags and positional operands passed to App.Run.
-// Accessors are typed: using an accessor for the wrong flag kind or an unknown
-// flag panics, because that is a wiring bug in the app rather than user input.
+// Args holds the parsed flags and positional operands passed to a handler for
+// one command node. Accessors are typed: using an accessor for the wrong flag
+// kind or an unknown flag panics, because that is a wiring bug in the app
+// rather than user input.
 type Args struct {
 	defs       map[string]Flag
 	values     map[string]any
 	provided   map[string]bool
 	positional []string
+	path       []string
 }
 
 func (a Args) flag(name string) (Flag, any) {
@@ -134,5 +136,15 @@ func formatFlagValue(f Flag, v any) string {
 func (a Args) Positional() []string {
 	out := make([]string, len(a.positional))
 	copy(out, a.positional)
+	return out
+}
+
+// CommandPath returns a copy of the command path of the command these args
+// belong to, starting with the app name. For an app with no subcommands it is
+// the app name alone, so `task add` reports ["task", "add"]. Use it to scope a
+// Set result when merging flags with other configuration sources.
+func (a Args) CommandPath() []string {
+	out := make([]string, len(a.path))
+	copy(out, a.path)
 	return out
 }

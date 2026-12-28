@@ -1,0 +1,404 @@
+module cli.subcommands
+
+# Accepted contract for subcommand support inside the cli brick. The decisions
+# that were open during ideation are recorded as requirements below and listed
+# with their outcome at the end of this file.
+#
+# Out of scope by decision, not by omission: persistent or inherited flags,
+# command aliases, prefix matching, typo suggestions, a built-in help
+# subcommand, per-command exit codes, shell completion, and environment or
+# config layering.
+#
+# The existing single-command contract of the cli brick (flag syntax, short
+# clusters, set versus unset tracking, per-flag validation, struct inputs,
+# exit codes, injectable streams, and the Execute entry point) stays as
+# documented in pkg/cli/README.md. This module only specifies what changes
+# when an app declares subcommands.
+
+type CommandName = Text
+
+type CommandPath = [CommandName]
+
+type FlagDefinition = {
+  name: Text,
+  short: ?Text,
+  usage: Text,
+  required: Boolean,
+  hidden: Boolean
+}
+
+type InputsBinding = {
+  struct_ref: Text,
+  cross_field_validation: Boolean
+}
+
+type Args = {
+  command_path: CommandPath,
+  provided: [Text],
+  positional: [Text]
+}
+
+enum ErrorKind
+  Usage
+  Runtime
+
+type HandlerError = { kind: ErrorKind, message: Text }
+
+type CommandHandler = (Args) -> ?HandlerError
+
+type CommandNode = {
+  name: CommandName,
+  summary: Text,
+  operands: Text,
+  flags: [FlagDefinition],
+  inputs: ?InputsBinding,
+  children: [CommandNode],
+  handler: ?CommandHandler,
+  hidden: Boolean
+}
+
+type ExitCodes = { ok: Integer, error: Integer, usage: Integer }
+
+type AppTree = {
+  root: CommandNode,
+  version: Text,
+  exit_codes: ExitCodes
+}
+
+type WiringError = { command_path: CommandPath, reason: Text }
+
+type UsageOutcome = { message: Text, synopsis: Text, exit_code: Integer }
+
+type SubcommandRequest = { app: AppTree, argv: [Text] }
+
+type SubcommandOutcome = {
+  exit_code: Integer,
+  stdout: Text,
+  stderr: Text,
+  invoked: ?CommandPath
+}
+
+feature Subcommands
+  input: SubcommandRequest
+  output: SubcommandOutcome
+
+  architecture subcommand-dispatch
+    +-----------+         argv          +---------------------+
+    |  Caller   |---------------------->|     Dispatcher      |
+    | CLI user  |                       |  picks the node and |
+    +-----------+                       |  returns exit code  |
+                                        +----------+----------+
+                                                   |
+                                                   v
+                                        +---------------------+
+                                        |   Tree validation   |
+                                        | every node checked  |
+                                        | before any parsing  |
+                                        +----------+----------+
+                                                   |
+                                                   v
+    +-----------+         help text     +---------------------+
+    |  Streams  |<----------------------|     Node parser     |
+    | stdout or |                       | flags of one node,  |
+    | stderr    |                       | child match         |
+    +-----------+                       +----------+----------+
+                                                   |
+                                                   v
+                                        +---------------------+
+                                        |   Command handler   |
+                                        | leaf or branch node |
+                                        | sees its own Args   |
+                                        +---------------------+
+
+  relationships command-model
+    +-------------+  composition 0..*   +-------------+
+    | CommandNode |-------------------->| CommandNode |
+    +-------------+  children           +-------------+
+
+    +-------------+  has-a 0..1    +----------------+
+    | CommandNode |--------------->| CommandHandler |
+    +-------------+                +----------------+
+
+    +-------------+  has-a 0..*    +----------------+
+    | CommandNode |--------------->| FlagDefinition |
+    +-------------+                +----------------+
+
+    +-------------+  has-a 0..1    +---------------+
+    | CommandNode |--------------->| InputsBinding |
+    +-------------+                +---------------+
+
+  operation validate_tree(app: AppTree) -> [WiringError]
+    MUST return an empty list when every node in the tree is acceptable.
+    MUST check every node, including nodes the invocation will not select.
+    MUST stop after the first problem found in depth-first definition order.
+
+  operation node_synopsis(node: CommandNode, path: CommandPath) -> Text
+    MUST render the synopsis of one node from its command path.
+
+  operation node_help(node: CommandNode, path: CommandPath) -> Text
+    MUST render the help text of one node, including its commands section.
+
+  operation execute(app: AppTree, argv: [Text]) -> SubcommandOutcome
+    MUST be the single public entry point for an invocation.
+
+  # Command tree model
+
+  MUST treat the root node as the application and every child as a subcommand of its parent.
+  MUST identify a node by its command path, the names from the root to that node joined by single spaces.
+  MUST allow a node to have any number of children and MUST allow children of children to any depth.
+  MUST call a node with at least one child a branch node and a node with no children a leaf node.
+  MUST keep the tree read-only for the whole invocation.
+
+  # Wiring validation
+
+  MUST validate the whole tree before parsing any token of argv.
+  MUST require each command name to be non-empty and to follow the flag-name syntax the cli brick already defines.
+  MUST reject a command name that repeats among siblings as a wiring error.
+  MUST reject the command name "help" at every level as a wiring error.
+  MUST require a leaf node to declare a handler.
+  MUST allow a branch node to omit a handler.
+  MUST reject a branch node that declares an operands placeholder as a wiring error.
+  MUST reject a node that declares both flags and inputs as a wiring error.
+  MUST apply the existing flag rules to each node on its own: name syntax, short alias syntax, unique names, unique short aliases, the reserved "help" name and "-h" alias, and default validation.
+  MUST report each wiring error as `error: invalid app: <command path>: <reason>` on stderr and return the error exit code.
+
+  # Dispatch
+
+  MUST process argv from left to right, one node at a time, starting at the root.
+  MUST parse the current node's flags, the built-in help flag, and the root version flag from the tokens before the first positional token.
+  MUST treat the first positional token at a branch node as a command name and MUST hand every later token to the matched child.
+  MUST match a child by its exact command name.
+  MUST NOT match a child by prefix, by case-folded name, or by alias.
+  MUST NOT suggest a close command name when a command name does not match.
+  MUST NOT resume parsing at a node once one of its children has been selected.
+  MUST parse tokens at a leaf node with the existing single-command rules, including interspersed flags and operands, short clusters, and "--".
+  MUST treat "--" at a branch node as the end of that node's flag parsing, MUST let the token after it select a child, and MUST NOT pass that "--" on to the child.
+  MUST treat a lone "-" token at a branch node as a command name, which no accepted name matches, and MUST report it as an unknown command.
+  MUST report a command name that matches no child of a branch node as `error: unknown command "<token>"` followed by that node's synopsis, and return the usage exit code.
+  MUST run a branch node's own handler when argv holds no command name and the branch has a handler.
+  MUST report a branch node invocation with no command name and no handler as `error: missing command` followed by that node's synopsis, and return the usage exit code.
+
+  # Flag scope
+
+  MUST accept a flag only while parsing the node that declares it.
+  MUST NOT accept an ancestor's flag after that ancestor's command name has been consumed.
+  MUST NOT accept a child's flag before that child's command name.
+  MUST NOT provide persistent or inherited flags: a flag shared by two nodes is declared on both.
+  MUST report an unknown or invalid flag against the node being parsed, using that node's synopsis.
+  MUST pass a handler only its own node's Args: its flags, its provided set, its set-for-merge view, and its positional operands.
+  MUST set Args.command_path to the command path of the node the handler belongs to.
+  MUST NOT expose an ancestor node's flags, provided set, or operands in a descendant's Args.
+  MUST keep Args.Set keys as the unqualified flag names of the invoked node; a config brick scopes them with Args.command_path.
+
+  # Node validation order
+
+  MUST finish a node's parsing, required-flag checks, per-flag validation, inputs binding, and inputs cross-field validation before selecting that node's child.
+  MUST report a node's parse or validation failure with that node's synopsis and the usage exit code, and MUST NOT select a child in that case.
+  MUST treat a cross-field validation method on a node's inputs struct as that node's own check.
+
+  # Help and version
+
+  MUST print the current node's help and return the ok exit code when the built-in help flag appears while parsing that node, ignoring every later token.
+  MUST render a node synopsis as `usage: <command path>` followed by one bracketed group per visible flag, then ` [--] <operands>` for a leaf that declares operands or ` COMMAND` for a branch.
+  MUST render a branch node's help with a `commands:` section between the synopsis and the `flags:` section.
+  MUST list non-hidden children in the commands section in definition order, each with its summary, using the same column alignment the flags table uses.
+  MUST omit hidden children from the commands section while still accepting them on the command line.
+  MUST keep help and synopsis rendering deterministic: identical tree and identical arguments produce identical bytes, with every listing in definition order.
+  MUST print `<root name> <version>` and return the ok exit code when "--version" appears at the root before any command name and the root declares a version.
+  MUST treat "--version" as an ordinary flag name at any other position in argv.
+
+  # Exit codes, streams, and handler errors
+
+  MUST resolve exit codes once from the app: ok for success, help, and version; usage for usage errors; error for runtime and wiring errors.
+  MUST write help and version text to the configured stdout and all error text to the configured stderr.
+  MUST return the exit code to the caller and MUST NOT call any process exit mechanism.
+  MUST treat a handler error of kind Usage as a usage error of that node: `error: <message>` followed by that node's synopsis and the usage exit code.
+  MUST treat a handler error of kind Runtime as `error: <message>` on stderr with the error exit code and no synopsis.
+
+  # Compatibility and side effects
+
+  MUST keep a tree whose root has no children behaving exactly as the current single-command app, including synopsis bytes, help bytes, and exit codes.
+  MUST NOT change Args accessor behavior, provided-set behavior, validation, or built-in field types for a node's own flags.
+  MUST NOT mutate an inputs struct belonging to a node the invocation did not reach.
+  MUST NOT write to any stream other than the configured stdout and stderr.
+  MUST stay safe for concurrent use of one tree, because per-invocation parse state lives with the invocation and the tree is read-only.
+
+  algorithm dispatch
+    errors := validate_tree(app)
+    if errors is not empty:
+      write stderr with "error: invalid app: <path>: <reason>"
+      return error exit code
+    node := app.root
+    path := [node.name]
+    tokens := argv
+    loop:
+      parsed := parse node flags, help, and version from tokens
+      if parsed is help:
+        return ok exit code with node_help(node, path)
+      if parsed is version:
+        return ok exit code with root name and version
+      if parsed failed:
+        return usage exit code with the message and node_synopsis(node, path)
+      validate node flags, inputs binding, and cross-field checks
+      if node validation failed:
+        return usage exit code with the message and node_synopsis(node, path)
+      if node has no children:
+        return run node handler with node Args
+      if no positional token remains:
+        if node has a handler:
+          return run node handler with node Args
+        return usage exit code with "missing command" and node_synopsis(node, path)
+      name := first positional token
+      child := the child of node named exactly name
+      if child is absent:
+        return usage exit code with "unknown command" and node_synopsis(node, path)
+      tokens := the tokens after name
+      node := child
+      path := path appended with name
+
+  decision token-classification
+    if token is "-h" or "--help" -> show help for the current node
+    else if token is "--version" and node is root and root version is set -> print the root version
+    else if token starts with "--" -> parse a long flag of the current node
+    else if token starts with "-" and token is not "-" -> parse a short cluster of the current node
+    else if token is "--" -> end flag parsing for the current node, next token selects a child
+    else if node has children -> select a child by exact command name
+    else -> append the token to the current node's positional operands
+
+  flow subcommand-execution
+    start -> validate-tree
+    validate-tree -> wiring-error : some node is invalid
+    validate-tree -> parse-node : the tree is valid
+    parse-node -> show-help : built-in help flag
+    parse-node -> show-version : root version flag
+    parse-node -> usage-error : flag parse or node validation fails
+    parse-node -> select-command : positional token at a branch node
+    parse-node -> run-handler : leaf node reached
+    parse-node -> run-handler : branch node with a handler and no command name
+    parse-node -> usage-error : branch node with no handler and no command name
+    select-command -> descend : an exact child matched
+    select-command -> usage-error : no child matched that name
+    descend -> parse-node : the child's tokens remain
+    run-handler -> exit-ok : the handler returned nothing
+    run-handler -> usage-error : the handler returned kind Usage
+    run-handler -> runtime-error : the handler returned kind Runtime
+    show-help -> end : ok exit code
+    show-version -> end : ok exit code
+    exit-ok -> end : ok exit code
+    usage-error -> end : usage exit code
+    runtime-error -> end : error exit code
+    wiring-error -> end : error exit code
+
+  logic dispatch-invariants
+    scope: every invocation of a validated command tree
+    node has children IMPLIES node.operands = ""
+    node has no children IMPLIES a handler is present
+    FOR ALL node IN visited nodes: accepted flags = flags declared by node
+    every descend step increases the command path length by exactly one
+    exit_code is one of app.exit_codes.ok, app.exit_codes.error, or app.exit_codes.usage
+    invoked is absent IMPLIES no handler ran
+
+  sequence run-subcommand
+    +---------+            +---------+            +---------+            +---------+
+    | Caller  |            |Dispatch |            |  Build  |            | Handler |
+    +----+----+            +----+----+            +----+----+            +----+----+
+         |                      |                      |                      |
+         | execute(argv)        |                      |                      |
+         |--------------------->|                      |                      |
+         |                      |                      |                      |
+         |                      | resolve build        |                      |
+         |                      |--------------------->|                      |
+         |                      |                      |                      |
+         |                      |                      | run(ctx, Args)       |
+         |                      |                      |--------------------->|
+         |                      |                      |                      |
+         |                      |                      | nil                  |
+         |                      |                      |<---------------------|
+         |                      |                      |                      |
+         |                      | leaf Args            |                      |
+         |                      |<---------------------|                      |
+         |                      |                      |                      |
+         | exit 0               |                      |                      |
+         |<---------------------|                      |                      |
+         |                      |                      |                      |
+
+  sequence unknown-command
+    +---------+            +---------+            +---------+
+    | Caller  |            |Dispatch |            |  Root   |
+    +----+----+            +----+----+            +----+----+
+         |                      |                      |
+         | execute([bogus])     |                      |
+         |--------------------->|                      |
+         |                      |                      |
+         |                      | parse root flags     |
+         |                      |--------------------->|
+         |                      |                      |
+         |                      | no child: bogus      |
+         |                      |<---------------------|
+         |                      |                      |
+         | usage error, exit 2  |                      |
+         |<---------------------|                      |
+         |                      |                      |
+
+  example subcommand-success
+    app: root "app" with flag "verbose", child "build" with required flag "target" and operands "PATH..."
+    argv: ["--verbose", "build", "--target", "linux", "src/main.go"]
+    => exit_code 0, stdout "", stderr "", invoked ["app", "build"], build handler Args { command_path: ["app", "build"], provided: ["target"], positional: ["src/main.go"] }
+
+  example unknown-command-usage-error
+    app: the same tree as subcommand-success
+    argv: ["bogus"]
+    => exit_code 2, stderr "error: unknown command \"bogus\"\nusage: app [--verbose] COMMAND\n", invoked absent
+
+  example child-flag-before-command-name
+    app: the same tree as subcommand-success
+    argv: ["--target", "linux", "build"]
+    => exit_code 2, stderr "error: unknown flag --target\nusage: app [--verbose] COMMAND\n", invoked absent
+
+  example missing-command-on-branch
+    app: root "app" with flag "verbose" and child "build", root handler absent
+    argv: ["--verbose"]
+    => exit_code 2, stderr "error: missing command\nusage: app [--verbose] COMMAND\n", invoked absent
+
+  example help-for-a-subcommand
+    app: the same tree as subcommand-success
+    argv: ["build", "--help"]
+    => exit_code 0, stdout starts "usage: app build [--target TARGET] [--] PATH...", stderr "", invoked absent
+
+  example version-after-command-name
+    app: root "app" with version "1.0.0" and child "build"
+    argv: ["build", "--version"]
+    => exit_code 2, stderr "error: unknown flag --version\nusage: app build\n", invoked absent
+
+  example nested-command
+    app: root "app", child "remote" without handler, grandchild "add" with a handler
+    argv: ["remote", "add", "origin"]
+    => exit_code 0, invoked ["app", "remote", "add"], add handler Args { command_path: ["app", "remote", "add"], positional: ["origin"] }
+
+  example duplicate-command-name-is-wiring-error (illustrative)
+    app: root "app" with two children named "build"
+    => exit_code 1, stderr "error: invalid app: app build: command name \"build\" is defined more than once\n"
+
+  example leaf-without-handler-is-wiring-error
+    app: root "app" with child "build" whose handler is absent
+    => exit_code 1, stderr "error: invalid app: app build: a leaf command requires a handler\n"
+
+# Accepted decisions. Each one was an open question during ideation.
+#
+# 1. Placement: subcommands live in the cli brick, next to single-command
+#    parsing, because a separate brick may not import cli and the cli brick may
+#    not be imported by one. The tree lives in its own type so a single-command
+#    app never declares one.
+# 2. Flag scope: strictly per node. No persistent or inherited flags, so an app
+#    that wants the same flag on two commands declares it on both.
+# 3. Ancestor values: a descendant handler reads ancestor flags only through the
+#    ancestor's own inputs struct, which is bound when that node is parsed.
+# 4. Missing command name: usage error with the branch synopsis, never help on
+#    stdout, so scripts keep exit code 2 for a bare branch invocation.
+# 5. No built-in help subcommand; the name "help" stays reserved at every level
+#    and help comes from -h or --help at the node being parsed.
+# 6. Version belongs to the root only, before any command name.
+# 7. No aliases, no prefix matching, no typo suggestions.
+# 8. Args.Set keys are unqualified node flag names; Args.command_path carries the
+#    scope for the config brick.
+# 9. Exit codes are resolved once from the app and apply to every node.

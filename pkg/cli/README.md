@@ -1,8 +1,8 @@
 # cli
 
-A CLI brick for Go apps: typed flags with set/unset tracking, deterministic usage and help text, standard exit codes, and a clean split between usage errors and runtime errors.
+A CLI brick for Go apps: typed flags with set/unset tracking, subcommands, deterministic usage and help text, standard exit codes, and a clean split between usage errors and runtime errors.
 
-It has no dependencies beyond the standard library. It does not handle environment variables, config files, or precedence rules: pass `Args.Set()` to a config merge brick so flag precedence lives in one place.
+It has no dependencies beyond the standard library. It does not handle environment variables, config files, or precedence rules: pass `Args.Set()` (scoped by `Args.CommandPath()` when the app has subcommands) to a config merge brick so flag precedence lives in one place.
 
 ## Install
 
@@ -11,6 +11,23 @@ go get github.com/brickbay/bricks-go/pkg/cli
 ```
 
 ## Quick start
+
+```text
+$ hello
+Hello, world!
+$ hello Ada
+Hello, Ada!
+$ hello --help
+hello - greet someone
+
+usage: hello [--name NAME] [--config FILE] [--] NAME
+
+flags:
+  -n, --name NAME    name to greet (default "world")
+      --config FILE  config file
+  -h, --help         show this help
+      --version      print version
+```
 
 ```go
 package main
@@ -48,23 +65,25 @@ func main() {
 }
 ```
 
-A runnable copy lives in `examples/hello`.
+A runnable copy lives in `examples/hello`; `examples/subcommands` shows a command tree.
 
 ## Behavior contract
 
 ### Parsing
 
+These rules apply to the current node's own argv segment. At a node with `Commands`, the first positional token selects a child instead (see [Subcommands](#subcommands)); there `--` ends that node's flag parsing and the next token still selects the child, and a lone `-` is an unknown command.
+
 - Long flags accept `--name value` and `--name=value`.
 - Short flags accept `-n value`, `-n=value`, and `-nvalue`.
 - Boolean flags never consume the next token. Use `--verbose`, `--verbose=false`, or `-q=false`.
 - Boolean short flags cluster, for example `-qv`; a trailing value flag takes the rest of the cluster (`-qvc2`).
-- `--` ends flag parsing; everything after it is positional. `-` is positional.
-- Flags and operands may be interspersed.
+- At a leaf node, `--` ends flag parsing and everything after it is positional; `-` is positional.
+- At a leaf node, flags and operands may be interspersed.
 - Values may start with `-`; the token after a value flag is always taken as its value.
 
 ### Struct inputs
 
-Set `App.Inputs` to a pointer to a struct. Exported fields become flags and are populated before `Run`; `cli:"-"` skips a field. Field names default to kebab-case (`MaxRetries` becomes `--max-retries`).
+Set `App.Inputs` to a pointer to a struct. Exported fields become flags and are populated before `Run`; `cli:"-"` skips a field. Field names default to kebab-case (`MaxRetries` becomes `--max-retries`). Each `Command` has its own `Inputs`, used the same way when that command is parsed.
 
 Field types carry defaults and chainable validation:
 
@@ -117,7 +136,7 @@ Rule builder methods:
 
 - Optional `validate:"..."` tag rules still work alongside type rules for plain fields (`required`, `nonempty`, `alphanumeric`, `minlen=N`, `maxlen=N`, `match=REGEX`, `oneof=A|B`, `prefix=...`, `min=N`, `max=N`, `range=A..B`, `minitems=N`, `maxitems=N`, `each=RULE`, `unique`).
 - Tag, type, or builder problems (unknown rule, bad pattern, unsupported field, wrong `Rules` kind) are reported as `error: invalid app: ...` before parsing.
-- If the struct has a `Validate() error` method, it runs after binding and its error is a usage error (exit 2 with the synopsis). Use it for cross-field rules.
+- If the struct has a `Validate() error` method, it runs after binding when that node is parsed and its error is a usage error (exit 2 with the synopsis). Use it for cross-field rules.
 - `Inputs` replaces `Flags`; set one or the other, not both.
 
 #### Built-in field types
@@ -179,7 +198,7 @@ String-list defaults are comma-separated. A default is replaced, not appended to
 
 - `a.Provided(name)` is true only when the flag appeared on the command line.
 - An explicit empty value (`--name ""` or `--name=`) is provided; a defaulted flag is not.
-- `a.Set()` returns a map of only the explicitly passed flags, formatted as strings (string lists joined with commas). This keeps explicit empty values visible and unset flags absent, which is the input a config merge layer needs.
+- `a.Set()` returns a map of only the explicitly passed flags, formatted as strings (string lists joined with commas). This keeps explicit empty values visible and unset flags absent, which is the input a config merge layer needs. On a subcommand it contains only that command's flags; pair it with `a.CommandPath()` to scope the merge.
 - Accessors panic on an unknown flag or a mismatched type; that is app wiring, not user input.
 
 ### Validation
@@ -212,12 +231,83 @@ func (Slug) Rules(r *cli.StringRules) {
 - Optional `validate:"..."` tag rules and `Custom(func(T) error)` cover one-off checks. Struct `Validate() error` covers cross-field rules and reports as a usage error.
 - The low-level `Flags` API attaches rules with `cli.Validate`; the underlying rule functions (`NonEmpty`, `Alphanumeric`, `MinItems`, `Each`, `Unique`, and the rest) are exported for use inside custom `Rules` methods.
 
+### Subcommands
+
+Set `App.Commands` to make the app a command tree. Each `cli.Command` carries the same per-command fields as `App` (`Summary`, `Operands`, `Flags`, `Inputs`, `Run`) and may declare its own `Commands`, so nesting is unlimited.
+
+```text
+$ task --store /tmp/tasks.json add "buy milk" --tag home --due 1h
+added "buy milk" to /tmp/tasks.json (tags [home], due in 1h0m0s)
+$ task --store /tmp/tasks.json list --limit 5
+listing at most 5 tasks from /tmp/tasks.json (all=false)
+$ task remote add git@host:org/repo.git
+remote git@host:org/repo.git added
+$ task --help
+task - track tasks
+
+usage: task [--store FILE] COMMAND
+
+commands:
+  add     add a task
+  list    list tasks
+  remote  manage remotes
+
+flags:
+      --store FILE  task store (default "tasks.json")
+  -h, --help        show this help
+      --version     print version
+$ task bogus
+error: unknown command "bogus"
+usage: task [--store FILE] COMMAND
+```
+
+```go
+type rootInputs struct {
+	Store string `cli:"store" kind:"path" default:"tasks.json" usage:"task store"`
+}
+
+type addInputs struct {
+	Tags cli.UniqueStrings    `cli:"tag" usage:"tag to apply"`
+	Due  cli.PositiveDuration `cli:"due" usage:"time until due"`
+}
+
+func main() {
+	var root rootInputs
+	var add addInputs
+	os.Exit(cli.Main(cli.App{
+		Name:     "task",
+		Summary:  "track tasks",
+		Version:  "1.0.0",
+		Inputs:   &root,
+		Commands: []cli.Command{
+			{Name: "add", Summary: "add a task", Operands: "TITLE", Inputs: &add, Run: runAdd},
+			{Name: "list", Summary: "list tasks", Run: runList},
+			{Name: "remote", Summary: "manage remotes", Commands: []cli.Command{
+				{Name: "add", Summary: "add a remote", Operands: "URL", Run: runRemoteAdd},
+			}},
+		},
+	}))
+}
+```
+
+- The first positional token at a node with children selects a child by exact name; every token after it belongs to the child. At a branch node `--` ends that node's flag parsing, the next token still selects the child, and `--` is not passed on. A lone `-` at a branch is an unknown command.
+- Flags are scoped to the node that declares them. A parent flag is accepted only before the child's name; a child flag is never accepted before the child's name and a parent flag never after it. There are no persistent or inherited flags: declare a shared flag on each node that needs it.
+- Each visited node finishes its own parsing, required-flag checks, validation, inputs binding, and `Validate()` before its child is parsed, so a parent error surfaces first and a child error prints the child's synopsis.
+- A handler receives only its own node's `Args`: its flags, provided set, `Set()`, and operands. Read parent values from the parent `Inputs` struct, which is bound when the parent node is parsed. `a.CommandPath()` returns the path (`["task", "add"]`) so a config merge brick can scope `Set()`.
+- A leaf node requires `Run`. A node with children may leave `Run` nil: a bare invocation is `error: missing command` (exit 2, that node's synopsis). With `Run` set, a bare invocation runs it with no operands. A node with children cannot declare `Operands`.
+- An unmatched command name at a branch is `error: unknown command "<name>"` (exit 2, that node's synopsis). There is no prefix matching, no aliasing, and no typo suggestion.
+- The whole tree is validated before parsing: duplicate sibling names, empty or invalid names, the reserved name `help` at every level, a leaf without `Run`, a branch with `Operands`, `Inputs` together with `Flags`, and the usual flag rules per node. Wiring errors name the command path: `error: invalid app: task remote add: ...`.
+- Help at a node (`-h`, `--help`) prints that node's help: full-path synopsis (`usage: task remote add [--] URL`), a `commands:` section for branch nodes listing non-hidden children in definition order, then `flags:`. Hidden commands run but never appear in the listing.
+- `--version` belongs to the root before any command name; after a command name it is an ordinary flag name, so a child may define its own `version` flag.
+- Exit codes are resolved once from the app and apply to every node. A `Usagef` error from a child handler prints the child's synopsis.
+- An app with no `Commands` behaves exactly as before, including synopsis and help bytes.
+
 ### Help and version
 
-- `-h` and `--help` print help to stdout and exit successfully. Help short-circuits arguments that follow it.
-- `--version` prints `<name> <version>` when `App.Version` is set.
-- Flag output follows definition order. Hidden flags parse normally but are omitted from usage and help. Defaults are shown for non-zero, non-secret values.
-- Flag names must start with a letter and contain letters, digits, and hyphens. Short aliases are one letter or digit. `help`, `version` (when set), and `-h` are reserved.
+- `-h` and `--help` print help for the node being parsed to stdout and exit successfully. Help short-circuits arguments that follow it.
+- `--version` prints `<name> <version>` when `App.Version` is set, at the root before any command name.
+- Flag output follows definition order. Hidden flags parse normally but are omitted from usage and help. Defaults are shown for non-zero, non-secret values. Hidden commands are omitted from a branch's `commands:` list but still parse.
+- Flag names must start with a letter and contain letters, digits, and hyphens. Short aliases are one letter or digit. `help` and `-h` are reserved on every node; `version` is reserved on the root when `App.Version` is set.
 
 ### Exit codes and errors
 
@@ -228,7 +318,7 @@ func (Slug) Rules(r *cli.StringRules) {
 | Invalid app wiring | 1 | `error: invalid app: <message>` on stderr |
 | Usage error | 2 | `error: <message>` and the usage synopsis on stderr |
 
-Usage errors include unknown flags, missing or invalid flag values, and missing required flags. `Run` can return a usage error with `cli.Usagef(...)`; it gets exit code 2 and the synopsis even though parsing succeeded.
+Usage errors include unknown flags, missing or invalid flag values, missing required flags, and unknown or missing command names. `Run` can return a usage error with `cli.Usagef(...)`; it gets exit code 2 and the synopsis of the command that returned it, even though parsing succeeded.
 
 `App.ExitCodes` overrides the codes. Any zero field falls back to the standard value, so `cli.ExitCodes{Usage: 3}` keeps 0 for success and 1 for runtime errors.
 
@@ -236,11 +326,11 @@ Usage errors include unknown flags, missing or invalid flag values, and missing 
 
 - `cli.Main(app)` installs a context cancelled on `SIGINT` and `SIGTERM` and returns the process exit code.
 - `app.Execute(ctx, argv)` is the testable form: it takes arguments without the program name, uses the caller's context, writes to `App.Stdout` and `App.Stderr` (defaulting to the process streams), and returns the exit code.
-- The brick is `safe`: parsing allocates per-invocation state and only reads the configured `App`. Per-invocation output writers and `Inputs` structs should not be shared across concurrent `Execute` calls.
+- The brick is `safe`: parsing allocates per-invocation state, builds the command tree from the configured `App` for each call, and never mutates the `App`. Per-invocation output writers and `Inputs` structs should not be shared across concurrent `Execute` calls.
 
 ## Layout
 
-This brick lives in `pkg/cli` of `github.com/brickbay/bricks-go`, so the import is `github.com/brickbay/bricks-go/pkg/cli` and the package name is `cli`. The smoke-test binary is `examples/hello` in the repo root. Repo-wide commands live in the root `Makefile` (`make build`, `make test`, `make vet`, `make fmt`, `make check`).
+This brick lives in `pkg/cli` of `github.com/brickbay/bricks-go`, so the import is `github.com/brickbay/bricks-go/pkg/cli` and the package name is `cli`. The behavior contract for subcommands is `ascii/cli/subcommands.ascii`. The smoke-test binaries are `examples/hello` and `examples/subcommands` in the repo root. Repo-wide commands live in the root `Makefile` (`make build`, `make test`, `make vet`, `make fmt`, `make check`).
 
 ## Comparison with other Go CLI libraries
 
@@ -255,8 +345,9 @@ No other Go CLI library ships this combination in one small, dependency-free pac
 3. **Standard exit codes, built in.** 0 ok, 1 runtime or wiring error, 2 usage with the synopsis, overridable per app. Usage errors are a distinct error type that works from `Run` too, so domain checks get the same treatment as parse errors. Only go-arg comes close (0 and 2, but no usage/runtime split).
 4. **Testable end to end.** `Execute(ctx, argv)` returns the exit code with injectable stdout and stderr; the library never calls `os.Exit`.
 5. **Zero dependencies.** Only the standard library.
+6. **Subcommands in the same brick.** `App.Commands` nests to any depth with per-command flags, inputs structs, help, validation, and exit-code scoping, so `Execute(ctx, argv)` stays the single testable entry point and no separate dispatch layer has to re-derive flag arity.
 
-Subcommands and shell completion are deliberate non-goals here: they are separate bricks, so a single-command tool never carries a command tree or completion scripts it does not use.
+Shell completion is a deliberate non-goal here: it is a separate brick, so a single-command tool never carries completion scripts it does not use.
 
 ### Feature matrix
 
@@ -271,7 +362,7 @@ Legend: `✓` supported or built in · `◐` partial, opt-in, or needs a qualifi
 | Standard exit codes built in | ✓ 0/1/2 | ✗ | ✗ | ◐ `ExitCoder` | ◐ `FatalIfErrorf` | ✗ | ✗ | ◐ 0/2 |
 | Usage errors print the synopsis | ✓ | ✗ | ✗ | ✗ | ◐ configurable | ✗ | ✗ | ✓ |
 | Testable without `os.Exit` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ◐ injectable |
-| Subcommands | ✗* | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Subcommands | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Shell completion | ✗* | ✗ | ✓ | ✓ | ✗ | ◐ protocol | ✗ | ✗ |
 | Env / config layering | ✗* config brick | ✗ | ◐ Viper | ◐ env only | ✓ env + config | ◐ env + INI | ✓ built in | ◐ env only |
 | Zero runtime dependencies | ✓ | ✓ | ✗ pflag, mousetrap | ✓ Go 1.26 | ✓ | ✗ x/sys | ◐ core only | ✗ go-scalar |
@@ -289,7 +380,7 @@ Notes on the qualifiers:
 
 ### When to reach for the others
 
-- **Cobra, urfave/cli, Kong:** you need nested subcommands and shell completion today.
+- **Cobra, urfave/cli, Kong:** you need shell completion today, or a wider flag ecosystem (Cobra, urfave/cli); nested subcommands are built into this brick.
 - **ff:** flags > env > config precedence is the central problem of the app.
 - **go-flags, go-arg:** you prefer defining options with struct tags on one struct.
 - **stdlib `flag`:** minimal scripts where defaults and a simple error mode suffice.

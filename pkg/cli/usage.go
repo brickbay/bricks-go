@@ -4,11 +4,16 @@ import (
 	"strings"
 )
 
-func (app *App) synopsis() string {
+type helpRow struct {
+	left  string
+	right string
+}
+
+func (node *commandNode) synopsis() string {
 	var b strings.Builder
 	b.WriteString("usage: ")
-	b.WriteString(app.Name)
-	for _, f := range app.Flags {
+	b.WriteString(strings.Join(node.path, " "))
+	for _, f := range node.flags {
 		if f.hidden {
 			continue
 		}
@@ -20,30 +25,41 @@ func (app *App) synopsis() string {
 		}
 		b.WriteByte(']')
 	}
-	if app.Operands != "" {
+	if node.isBranch() {
+		b.WriteString(" COMMAND")
+		return b.String()
+	}
+	if node.operands != "" {
 		b.WriteString(" [--] ")
-		b.WriteString(app.Operands)
+		b.WriteString(node.operands)
 	}
 	return b.String()
 }
 
-func (app *App) helpText() string {
+func (node *commandNode) helpText() string {
 	var b strings.Builder
-	if app.Summary != "" {
-		b.WriteString(app.Name)
+	if node.summary != "" {
+		b.WriteString(strings.Join(node.path, " "))
 		b.WriteString(" - ")
-		b.WriteString(app.Summary)
+		b.WriteString(node.summary)
 		b.WriteString("\n\n")
 	}
-	b.WriteString(app.synopsis())
+	b.WriteString(node.synopsis())
 	b.WriteString("\n")
 
-	type row struct {
-		left  string
-		right string
+	if node.isBranch() {
+		rows := make([]helpRow, 0, len(node.commands))
+		for _, child := range node.commands {
+			if child.hidden {
+				continue
+			}
+			rows = append(rows, helpRow{left: child.name, right: child.summary})
+		}
+		writeHelpTable(&b, "commands", rows)
 	}
-	rows := make([]row, 0, len(app.Flags)+2)
-	for _, f := range app.Flags {
+
+	rows := make([]helpRow, 0, len(node.flags)+2)
+	for _, f := range node.flags {
 		if f.hidden {
 			continue
 		}
@@ -61,26 +77,36 @@ func (app *App) helpText() string {
 		if display := f.defaultDisplay(); display != "" {
 			right += " (default " + display + ")"
 		}
-		rows = append(rows, row{left: left, right: right})
+		rows = append(rows, helpRow{left: left, right: right})
 	}
-	rows = append(rows, row{left: "-h, --help", right: "show this help"})
-	if app.Version != "" {
-		rows = append(rows, row{left: "    --version", right: "print version"})
+	rows = append(rows, helpRow{left: "-h, --help", right: "show this help"})
+	if node.version != "" {
+		rows = append(rows, helpRow{left: "    --version", right: "print version"})
 	}
+	writeHelpTable(&b, "flags", rows)
+	return b.String()
+}
 
+func writeHelpTable(b *strings.Builder, title string, rows []helpRow) {
+	if len(rows) == 0 {
+		return
+	}
 	width := 0
 	for _, r := range rows {
 		if len(r.left) > width {
 			width = len(r.left)
 		}
 	}
-	b.WriteString("\nflags:\n")
+	b.WriteString("\n" + title + ":\n")
 	for _, r := range rows {
 		b.WriteString("  ")
 		b.WriteString(r.left)
+		if r.right == "" {
+			b.WriteByte('\n')
+			continue
+		}
 		b.WriteString(strings.Repeat(" ", width-len(r.left)+2))
 		b.WriteString(r.right)
 		b.WriteByte('\n')
 	}
-	return b.String()
 }

@@ -1,12 +1,12 @@
 GO ?= go
-BIN := bin/hello
 
 .PHONY: all build test vet fmt fmt-check check clean
 
 all: check
 
 build:
-	$(GO) build -o $(BIN) ./examples/hello
+	$(GO) build -o bin/hello ./examples/hello
+	$(GO) build -o bin/subcommands ./examples/subcommands
 
 test:
 	$(GO) test -race ./...

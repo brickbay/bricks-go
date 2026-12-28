@@ -13,32 +13,61 @@ const (
 	actionVersion
 )
 
-func parse(app *App, argv []string) (*Args, parseAction, error) {
+// nodeParse is one node's parsed segment of argv. At a branch node, childName
+// and rest carry the selected command and the tokens that belong to it; at a
+// leaf node, positional holds every operand instead.
+type nodeParse struct {
+	args      *Args
+	action    parseAction
+	childName string
+	hasChild  bool
+	rest      []string
+}
+
+func parseNode(node *commandNode, argv []string) (*nodeParse, error) {
+	result := &nodeParse{}
 	args := &Args{
-		defs:     make(map[string]Flag, len(app.Flags)),
-		values:   make(map[string]any, len(app.Flags)),
-		provided: make(map[string]bool, len(app.Flags)),
+		defs:     make(map[string]Flag, len(node.flags)),
+		values:   make(map[string]any, len(node.flags)),
+		provided: make(map[string]bool, len(node.flags)),
+		path:     append([]string(nil), node.path...),
 	}
-	shorts := make(map[string]Flag, len(app.Flags))
-	for _, f := range app.Flags {
+	shorts := make(map[string]Flag, len(node.flags))
+	for _, f := range node.flags {
 		args.defs[f.name] = f
 		if f.short != "" {
 			shorts[f.short] = f
 		}
 		v, err := f.parseDefault()
 		if err != nil {
-			return nil, actionRun, err
+			return nil, err
 		}
 		args.values[f.name] = v
 	}
+	result.args = args
+	branch := node.isBranch()
 
 	for i := 0; i < len(argv); i++ {
 		token := argv[i]
 		if token == "--" {
+			if branch {
+				if i+1 < len(argv) {
+					result.childName = argv[i+1]
+					result.hasChild = true
+					result.rest = argv[i+2:]
+				}
+				return result, nil
+			}
 			args.positional = append(args.positional, argv[i+1:]...)
-			break
+			return result, nil
 		}
 		if token == "-" || !strings.HasPrefix(token, "-") {
+			if branch {
+				result.childName = token
+				result.hasChild = true
+				result.rest = argv[i+1:]
+				return result, nil
+			}
 			args.positional = append(args.positional, token)
 			continue
 		}
@@ -55,20 +84,22 @@ func parse(app *App, argv []string) (*Args, parseAction, error) {
 
 			if name == "help" {
 				if hasValue {
-					return nil, actionRun, fmt.Errorf("flag --help does not take a value")
+					return nil, fmt.Errorf("flag --help does not take a value")
 				}
-				return args, actionHelp, nil
+				result.action = actionHelp
+				return result, nil
 			}
-			if name == "version" && app.Version != "" {
+			if name == "version" && node.version != "" {
 				if hasValue {
-					return nil, actionRun, fmt.Errorf("flag --version does not take a value")
+					return nil, fmt.Errorf("flag --version does not take a value")
 				}
-				return args, actionVersion, nil
+				result.action = actionVersion
+				return result, nil
 			}
 
 			f, ok := args.defs[name]
 			if !ok {
-				return nil, actionRun, fmt.Errorf("unknown flag --%s", name)
+				return nil, fmt.Errorf("unknown flag --%s", name)
 			}
 			if !f.takesValue() {
 				if !hasValue {
@@ -76,13 +107,13 @@ func parse(app *App, argv []string) (*Args, parseAction, error) {
 				}
 			} else if !hasValue {
 				if i+1 >= len(argv) {
-					return nil, actionRun, fmt.Errorf("flag needs an argument: --%s", name)
+					return nil, fmt.Errorf("flag needs an argument: --%s", name)
 				}
 				i++
 				value = argv[i]
 			}
 			if err := args.set(f, value); err != nil {
-				return nil, actionRun, err
+				return nil, err
 			}
 			continue
 		}
@@ -91,21 +122,22 @@ func parse(app *App, argv []string) (*Args, parseAction, error) {
 		for j := 0; j < len(body); j++ {
 			ch := string(body[j])
 			if ch == "h" {
-				return args, actionHelp, nil
+				result.action = actionHelp
+				return result, nil
 			}
 			f, ok := shorts[ch]
 			if !ok {
-				return nil, actionRun, fmt.Errorf("unknown flag -%s", ch)
+				return nil, fmt.Errorf("unknown flag -%s", ch)
 			}
 			if !f.takesValue() {
 				if j+1 < len(body) && body[j+1] == '=' {
 					if err := args.set(f, body[j+2:]); err != nil {
-						return nil, actionRun, err
+						return nil, err
 					}
 					break
 				}
 				if err := args.set(f, "true"); err != nil {
-					return nil, actionRun, err
+					return nil, err
 				}
 				continue
 			}
@@ -120,19 +152,19 @@ func parse(app *App, argv []string) (*Args, parseAction, error) {
 				value = rest
 			} else {
 				if i+1 >= len(argv) {
-					return nil, actionRun, fmt.Errorf("flag needs an argument: -%s", ch)
+					return nil, fmt.Errorf("flag needs an argument: -%s", ch)
 				}
 				i++
 				value = argv[i]
 			}
 			if err := args.set(f, value); err != nil {
-				return nil, actionRun, err
+				return nil, err
 			}
 			break
 		}
 	}
 
-	return args, actionRun, nil
+	return result, nil
 }
 
 func (a *Args) set(f Flag, raw string) error {

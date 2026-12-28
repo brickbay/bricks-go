@@ -1,10 +1,10 @@
 // Package cli provides a small, explicit command-line library for Go apps.
 //
-// It parses typed flags with set/unset tracking, renders deterministic usage
-// and help text, applies standard exit codes, and separates usage errors from
-// runtime errors. It deliberately does not handle environment variables,
-// config files, or precedence rules; pass Args.Set to a config merge brick so
-// flag precedence stays in one place.
+// It parses typed flags with set/unset tracking, supports subcommands as a
+// command tree, renders deterministic usage and help text, applies standard
+// exit codes, and separates usage errors from runtime errors. It deliberately
+// does not handle environment variables, config files, or precedence rules;
+// pass Args.Set to a config merge brick so flag precedence stays in one place.
 package cli
 
 import (
@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 )
 
@@ -62,6 +63,10 @@ type App struct {
 	// If the struct has a Validate() error method, it runs after binding and
 	// its error is reported as a usage error.
 	Inputs any
+	// Commands are the app's subcommands. When set, the app is a branch node:
+	// the first positional token selects a command and the tokens after it
+	// belong to that command, Run becomes optional, and Operands must be empty.
+	Commands []Command
 	// ExitCodes overrides the standard exit codes when set.
 	ExitCodes ExitCodes
 	// Stdout and Stderr default to os.Stdout and os.Stderr.
@@ -69,6 +74,8 @@ type App struct {
 	Stderr io.Writer
 	// Run handles one invocation. Return nil on success, a Usagef error to
 	// report a usage error, or any other error to report a runtime error.
+	// Optional when Commands is non-empty: a bare invocation then reports a
+	// missing command unless Run is set.
 	Run func(ctx context.Context, a Args) error
 }
 
@@ -107,57 +114,10 @@ func Main(app App) int {
 	return app.Execute(ctx, os.Args[1:])
 }
 
-func (app *App) validate() error {
-	if app.Name == "" {
-		return errors.New("name is required")
-	}
-	if app.Run == nil {
-		return errors.New("run handler is required")
-	}
-	builtins := map[string]bool{"help": true}
-	if app.Version != "" {
-		builtins["version"] = true
-	}
-	names := map[string]bool{}
-	shorts := map[string]bool{"h": true}
-	for _, f := range app.Flags {
-		if err := f.validate(); err != nil {
-			return fmt.Errorf("flag %q: %w", f.name, err)
-		}
-		if builtins[f.name] {
-			return fmt.Errorf("flag %q conflicts with a built-in flag", f.name)
-		}
-		if names[f.name] {
-			return fmt.Errorf("flag %q is defined more than once", f.name)
-		}
-		names[f.name] = true
-		if f.short != "" {
-			if shorts[f.short] {
-				return fmt.Errorf("short alias -%s is used more than once", f.short)
-			}
-			shorts[f.short] = true
-		}
-		if f.required && f.hasDefault {
-			return fmt.Errorf("flag %q: required flags cannot have a default", f.name)
-		}
-		value, err := f.parseDefault()
-		if err != nil {
-			return fmt.Errorf("flag %q: invalid default %q: %v", f.name, f.def, err)
-		}
-		if f.hasDefault {
-			if err := f.runValidators(value); err != nil {
-				if f.kind == kindSecret {
-					return fmt.Errorf("flag %q: invalid default: %v", f.name, err)
-				}
-				return fmt.Errorf("flag %q: invalid default %q: %v", f.name, f.def, err)
-			}
-		}
-	}
-	return nil
-}
-
 // Execute parses argv (without the program name), runs the app, and returns
-// the exit code. Output goes to app.Stdout and app.Stderr.
+// the exit code. Output goes to app.Stdout and app.Stderr. For an app with
+// Commands, argv is walked node by node: each node parses only its own flags,
+// validates them, and then hands the remaining tokens to the selected command.
 func (app App) Execute(ctx context.Context, argv []string) int {
 	stdout, stderr := app.Stdout, app.Stderr
 	if stdout == nil {
@@ -168,84 +128,79 @@ func (app App) Execute(ctx context.Context, argv []string) int {
 	}
 	codes := app.ExitCodes.resolve()
 
-	var binding *structBinding
-	if app.Inputs != nil {
-		if len(app.Flags) > 0 {
-			fmt.Fprintln(stderr, "error: invalid app: set either Inputs or Flags, not both")
-			return codes.Error
-		}
-		flags, b, err := buildInputFlags(app.Inputs)
-		if err != nil {
-			fmt.Fprintf(stderr, "error: invalid app: %v\n", err)
-			return codes.Error
-		}
-		app.Flags = flags
-		binding = b
-	}
-
-	if err := app.validate(); err != nil {
+	root, err := app.buildTree()
+	if err != nil {
 		fmt.Fprintf(stderr, "error: invalid app: %v\n", err)
 		return codes.Error
 	}
 
-	args, action, err := parse(&app, argv)
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		fmt.Fprintf(stderr, "%s\n", app.synopsis())
-		return codes.Usage
-	}
-
-	switch action {
-	case actionHelp:
-		_, _ = io.WriteString(stdout, app.helpText())
-		return codes.OK
-	case actionVersion:
-		fmt.Fprintf(stdout, "%s %s\n", app.Name, app.Version)
-		return codes.OK
-	}
-
-	for _, f := range app.Flags {
-		if f.required && !args.provided[f.name] {
-			fmt.Fprintf(stderr, "error: missing required flag --%s\n", f.name)
-			fmt.Fprintf(stderr, "%s\n", app.synopsis())
+	node := root
+	remaining := argv
+	for {
+		parsed, err := parseNode(node, remaining)
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			fmt.Fprintf(stderr, "%s\n", node.synopsis())
 			return codes.Usage
 		}
-	}
 
-	for _, f := range app.Flags {
-		if !args.provided[f.name] {
-			continue
+		switch parsed.action {
+		case actionHelp:
+			_, _ = io.WriteString(stdout, node.helpText())
+			return codes.OK
+		case actionVersion:
+			fmt.Fprintf(stdout, "%s %s\n", root.name, root.version)
+			return codes.OK
 		}
-		if err := f.runValidators(args.values[f.name]); err != nil {
-			fmt.Fprintf(stderr, "error: %v\n", invalidFlagValueError(f, args.values[f.name], err))
-			fmt.Fprintf(stderr, "%s\n", app.synopsis())
-			return codes.Usage
-		}
-	}
 
-	if binding != nil {
-		if err := binding.bind(args); err != nil {
+		if usage, err := checkNode(node, parsed.args); err != nil {
+			if usage {
+				fmt.Fprintf(stderr, "error: %v\n", err)
+				fmt.Fprintf(stderr, "%s\n", node.synopsis())
+				return codes.Usage
+			}
 			fmt.Fprintf(stderr, "error: invalid app: %v\n", err)
 			return codes.Error
 		}
-		if validator, ok := app.Inputs.(interface{ Validate() error }); ok {
-			if err := validator.Validate(); err != nil {
-				fmt.Fprintf(stderr, "error: %v\n", err)
-				fmt.Fprintf(stderr, "%s\n", app.synopsis())
-				return codes.Usage
+
+		if node.isBranch() {
+			if !parsed.hasChild {
+				if node.run == nil {
+					fmt.Fprintf(stderr, "error: missing command\n")
+					fmt.Fprintf(stderr, "%s\n", node.synopsis())
+					return codes.Usage
+				}
+				remaining = parsed.rest
+			} else {
+				child := node.lookup(parsed.childName)
+				if child == nil {
+					fmt.Fprintf(stderr, "error: unknown command %q\n", parsed.childName)
+					fmt.Fprintf(stderr, "%s\n", node.synopsis())
+					return codes.Usage
+				}
+				node = child
+				remaining = parsed.rest
+				continue
 			}
 		}
-	}
 
-	if err := app.Run(ctx, *args); err != nil {
-		var usageErr *UsageError
-		if errors.As(err, &usageErr) {
-			fmt.Fprintf(stderr, "error: %v\n", usageErr)
-			fmt.Fprintf(stderr, "%s\n", app.synopsis())
-			return codes.Usage
+		if node.run == nil {
+			// A leaf handler is required by tree validation, so this only
+			// covers a branch handler invocation reaching the leaf step.
+			fmt.Fprintf(stderr, "error: invalid app: %s: a leaf command requires a handler\n", strings.Join(node.path, " "))
+			return codes.Error
 		}
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return codes.Error
+
+		if err := node.run(ctx, *parsed.args); err != nil {
+			var usageErr *UsageError
+			if errors.As(err, &usageErr) {
+				fmt.Fprintf(stderr, "error: %v\n", usageErr)
+				fmt.Fprintf(stderr, "%s\n", node.synopsis())
+				return codes.Usage
+			}
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return codes.Error
+		}
+		return codes.OK
 	}
-	return codes.OK
 }
