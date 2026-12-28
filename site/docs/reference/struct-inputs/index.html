@@ -5,20 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Struct inputs · bricks-go docs</title>
 <meta name="description" content="The full reference for mapping Go structs to CLI flags: tags, field kinds, defaults, built-in types, rule builders, validate tags, and cross-field checks.">
+<meta name="theme-color" content="#f8f5f2">
 <link rel="icon" type="image/svg+xml" href="../../../assets/mark.svg">
+<script>
+  (function () {
+    try {
+      var theme = localStorage.getItem("bb-theme");
+      if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-bb-theme", theme);
+    } catch (error) {}
+  })();
+</script>
 <link rel="stylesheet" href="../../../assets/site.css">
 </head>
 <body>
 <a class="skip" href="#content">skip to content</a>
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="../../../index.html"><img class="mark" src="../../../assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
+    <a class="brand" href="../../../index.html"><img class="mark" src="../../../assets/mark.svg" alt="" width="22" height="22"><b>bricks-go</b></a>
     <span class="group">docs</span>
-    <nav class="topnav">
+    <nav class="topnav" aria-label="Primary">
       <a href="../../index.html" class="active">docs</a>
       <a href="../../../index.html">home</a>
       <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
     </nav>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+      <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    </button>
     <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
   </div>
 </header>

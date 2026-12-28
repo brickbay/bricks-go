@@ -37,6 +37,7 @@ site-build:
 	rm -rf _site
 	mkdir -p _site
 	cp -R site/. _site/
+	cp assets/logo.svg _site/assets/logo.svg
 	rm -f _site/site_test.go
 
 site-serve: site-build

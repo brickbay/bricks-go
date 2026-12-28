@@ -5,27 +5,40 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bricks-go · reusable Go bricks for building apps</title>
 <meta name="description" content="Reusable Go bricks for building apps: small, dependency-light packages behind one seam, with manifests, tests, and behavior contracts next to the code.">
+<meta name="theme-color" content="#f8f5f2">
 <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+<script>
+  (function () {
+    try {
+      var theme = localStorage.getItem("bb-theme");
+      if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-bb-theme", theme);
+    } catch (error) {}
+  })();
+</script>
 <link rel="stylesheet" href="assets/site.css">
-<meta name="theme-color" content="#11111b">
 </head>
 <body class="home">
 <a class="skip" href="#content">skip to content</a>
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="index.html"><img class="mark" src="assets/mark.svg" alt="bricks-go"><b>bricks-go</b></a>
-    <nav class="topnav">
+    <a class="brand" href="index.html"><img class="mark" src="assets/mark.svg" alt="" width="22" height="22"><b>bricks-go</b></a>
+    <nav class="topnav" aria-label="Primary">
       <a href="docs/">docs</a>
       <a href="docs/quickstart/">quickstart</a>
       <a href="docs/cli/">cli</a>
       <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
     </nav>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+      <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    </button>
     <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
   </div>
 </header>
 
 <main id="content">
   <section class="hero">
+    <img class="hero-mark" src="assets/logo.svg" alt="" width="56" height="56">
     <p class="eyebrow">brickbay</p>
     <h1>Reusable Go bricks for<br><span class="hl">building apps</span></h1>
     <p class="lede">
@@ -48,7 +61,7 @@
 
   <section class="section">
     <h2>What it looks like</h2>
-    <p>One brick today: <code>cli</code>. Define flags as a Go struct, get typed parsing,
+    <p>Start with <code>cli</code>: define flags as a Go struct, get typed parsing,
     validation, help, exit codes, and a testable entry point without adding dependencies.</p>
     <div class="code" data-lang="bash"><span class="lang">bash</span><button class="copy">copy</button><pre><span class="cmt"># Typed flags from a struct, with defaults and validation</span>
 <span class="cmd">go</span> run ./examples/hello --name Ada     <span class="cmt"># → Hello, Ada!</span>
