@@ -16,6 +16,7 @@ build:
 	$(GO) build -o bin/ratelimit ./examples/ratelimit
 	$(GO) build -o bin/cache ./examples/cache
 	$(GO) build -o bin/health ./examples/health
+	$(GO) build -o bin/metric ./examples/metric
 
 test:
 	$(GO) test -race ./...

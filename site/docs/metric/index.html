@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using the metric brick · bricks-go docs</title>
+<meta name="description" content="Use the metric brick for an in-memory counter and gauge registry that takes metric attributes on each recording call and returns deterministic sorted snapshots.">
+<meta name="theme-color" content="#f8f5f2">
+<link rel="icon" type="image/svg+xml" href="../../assets/mark.svg">
+<script>
+  (function () {
+    try {
+      var theme = localStorage.getItem("bb-theme");
+      if (theme === "light" || theme === "dark") document.documentElement.setAttribute("data-bb-theme", theme);
+    } catch (error) {}
+  })();
+</script>
+<link rel="stylesheet" href="../../assets/site.css">
+</head>
+<body>
+<a class="skip" href="#content">skip to content</a>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="../../index.html"><img class="mark" src="../../assets/mark.svg" alt="" width="22" height="22"><b>bricks-go</b></a>
+    <span class="group">docs</span>
+    <nav class="topnav" aria-label="Primary">
+      <a href="../index.html" class="active">docs</a>
+      <a href="../../index.html">home</a>
+      <a class="btn small" href="https://github.com/brickbay/bricks-go">GitHub</a>
+    </nav>
+    <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch color theme" title="Switch color theme">
+      <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+    </button>
+    <button class="menu-btn" aria-expanded="false" aria-label="Toggle navigation">menu</button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <nav aria-label="Docs navigation">
+      <div class="group">introduction</div>
+      <a href="../index.html">Introduction</a>
+      <a href="../why/">Why bricks-go?</a>
+      <a href="../quickstart/">Quickstart</a>
+      <a href="../concepts/">Concepts</a>
+      <div class="group">guides</div>
+      <a href="../cli/">Using the cli brick</a>
+      <a href="../cfg/">Using the cfg brick</a>
+      <a href="../app/">Using the app brick</a>
+      <a href="../log/">Using the log brick</a>
+      <a href="../retry/">Using the retry brick</a>
+      <a href="../circuit/">Using the circuit brick</a>
+      <a href="../ratelimit/">Using the ratelimit brick</a>
+      <a href="../cache/">Using the cache brick</a>
+      <a href="../health/">Using the health brick</a>
+      <a class="active" href="./">Using the metric brick</a>
+      <a href="../recipes/">Recipes</a>
+      <a href="../troubleshooting/">Troubleshooting</a>
+      <div class="group">reference</div>
+      <a href="../reference/cli/">CLI reference</a>
+      <a href="../reference/struct-inputs/">Struct inputs</a>
+      <a href="../contracts/">Subcommand contract</a>
+      <div class="group">contributing</div>
+      <a href="../contributing/">Get involved</a>
+      <a href="../project-structure/">Project structure</a>
+      <a href="../testing/">Testing</a>
+      <a class="ext" href="https://github.com/brickbay/bricks-go">GitHub ↗</a>
+    </nav>
+  </aside>
+
+  <main id="content">
+    <div class="crumbs"><a href="../index.html">docs</a> / guides / metric</div>
+    <h1>Using the metric brick</h1>
+    <p class="lead">Record labeled counters and gauges in memory with metric attributes on each
+    call and read deterministic sorted snapshots.</p>
+
+    <p><code>metric</code> is one seam with no dependencies beyond the standard library. It imports
+    no other brick: an app calls <code>metric.New()</code>, records with <code>Add</code> or
+    <code>Set</code>, and calls <code>Snapshot</code> to get an immutable view.</p>
+
+    <h2 id="when-to-use-it">When to reach for the metric brick</h2>
+    <ul>
+      <li>An app needs labeled counters and gauges without pulling in an exporter or framework.</li>
+      <li>Metric attributes are supplied at recording time rather than configured up front.</li>
+      <li>Snapshots must be deterministic and sorted for tests, dashboards, or log output.</li>
+      <li>Counter overflow must fail visibly instead of wrapping silently.</li>
+      <li>Recording and snapshotting must be safe under concurrent use.</li>
+      <li>Cardinality limits stay an application or publisher concern rather than hidden state.</li>
+    </ul>
+
+    <h2 id="quick-start">Quick start</h2>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>r := metric.New()
+if err := r.Add(&quot;requests_total&quot;, 3, metric.Label{Name: &quot;route&quot;, Value: &quot;/orders&quot;}); err != nil {
+	// metric: invalid metric: &lt;field&gt;: &lt;rule&gt;
+}
+if err := r.Set(&quot;queue_depth&quot;, 7, metric.Label{Name: &quot;worker&quot;, Value: &quot;w1&quot;}); err != nil {
+	// ...
+}
+snapshot := r.Snapshot()
+for _, sample := range snapshot.Samples {
+	// sample.Name, sample.Kind, sample.Labels, sample.Value
+}</pre></div>
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/metric/main.go"><code>examples/metric</code></a>.</p>
+
+    <h2 id="construction">Construction</h2>
+    <p><code>metric.New()</code> returns an empty registry. It takes no configuration, clock,
+    callback, or external dependency, and registries created by separate calls share no state. A
+    publisher attaches its own timestamp if it needs one; the registry owns no clock.</p>
+
+    <h2 id="metrics">Counters, gauges, and labels</h2>
+    <p><code>Add(name, delta, labels...)</code> records a Counter delta; <code>delta</code> must be
+    positive. <code>Set(name, value, labels...)</code> stores a Gauge value; any signed 64-bit value
+    is accepted. Rejected calls wrap <code>ErrInvalidMetric</code> and change no state.</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Operation</th><th>Input check order</th><th>Rejections</th></tr>
+        <tr><td><code>Add</code></td><td>name, labels, delta</td><td>empty name; empty label name; duplicate label names; delta at or below 0</td></tr>
+        <tr><td><code>Set</code></td><td>name, labels</td><td>empty name; empty label name; duplicate label names</td></tr>
+      </table>
+    </div>
+    <p>The first successful recording under a name fixes its kind and its sorted label-name schema.
+    <code>Add</code> creates a Counter and rejects a Gauge name with field <code>kind</code>; <code>Set</code>
+    creates a Gauge and rejects a Counter name with field <code>kind</code>. A label-name set that
+    differs from the stored schema returns field <code>labels</code>. Kind is checked before labels,
+    and labels may be passed in any order.</p>
+
+    <h2 id="overflow">Overflow and gauges</h2>
+    <ul>
+      <li><strong>Counter overflow</strong> — an addition beyond the signed 64-bit maximum returns
+      field <code>delta</code>, rule <code>would overflow</code>, leaving the value unchanged.</li>
+      <li><strong>Gauges</strong> — <code>Set</code> accepts any signed 64-bit value, including 0 and
+      negative values.</li>
+      <li><strong>No series cap</strong> — bounding label cardinality is left to the application or
+      publisher; the brick stores every series it is given.</li>
+    </ul>
+
+    <h2 id="snapshots">Snapshots</h2>
+    <p><code>Snapshot()</code> does not mutate state and returns samples sorted ascending by metric
+    name and, within a name, by label values in the metric's sorted label-name order. Each sample
+    carries its kind, labels sorted by name, and value. An empty registry returns zero samples.
+    Returned samples and label slices share no backing array with registry state or later snapshots,
+    so caller mutations never leak into the registry.</p>
+
+    <h2 id="publishing">Publishing</h2>
+    <p><code>Snapshot()</code> is the publication seam. The brick does not encode, timestamp, or
+    send metrics; the app decides push or pull and owns any delta or timestamp state.</p>
+    <ul>
+      <li><strong>Prometheus:</strong> publish on scrape. Call <code>Snapshot()</code> in an HTTP
+      <code>/metrics</code> handler and bridge samples to a Prometheus collector or text exposition:
+      counters map to <code>CounterValue</code>, gauges to <code>GaugeValue</code>, and labels to
+      Prometheus labels. Validate or sanitize names and label names in the adapter. Prometheus is
+      pull-based and expects cumulative counters, so no delta bookkeeping is needed.</li>
+      <li><strong>CloudWatch:</strong> publish periodically. Call <code>Snapshot()</code> from one
+      publisher loop or component; publish counters as <code>current - previous</code> from a
+      publisher-owned previous-value map seeded from an initial snapshot, and gauges as their
+      current values. Map labels to CloudWatch dimensions, set a namespace, stamp samples with
+      <code>time.Now()</code>, batch large snapshots, and bound dimension cardinality.</li>
+      <li><strong>Multiple instances or processes:</strong> each registry is in-memory per process.
+      Prometheus scrapes each instance independently; CloudWatch publishers should add an instance
+      or pod dimension or send to a shared aggregator. If publishing runs in multiple goroutines,
+      serialize it because CloudWatch delta bookkeeping is stateful.</li>
+    </ul>
+
+    <h2 id="concurrency">Concurrency</h2>
+    <p>All mutable metric definitions, series, and values are guarded by one lock.
+    <code>Add</code>, <code>Set</code>, and <code>Snapshot</code> are safe for concurrent use:</p>
+    <ul>
+      <li><strong>Counter additions are not lost</strong> — each <code>Add</code> holds the lock for its
+      read-modify-write, so concurrent increments of the same series serialize and sum exactly.</li>
+      <li><strong>Gauge sets have one winner</strong> — concurrent <code>Set</code> calls serialize; the
+      last one to acquire the lock wins.</li>
+      <li><strong>First recording wins kind and schema</strong> — if concurrent calls race on a new name,
+      exactly one establishes its kind and sorted label schema; conflicting calls return
+      <code>ErrInvalidMetric</code> naming <code>kind</code> or <code>labels</code> and change nothing.</li>
+      <li><strong>Snapshots are consistent</strong> — <code>Snapshot</code> holds the same lock while copying
+      and sorting state, so it sees no torn updates and returns fresh slices independent of later
+      writes. Concurrent writes block briefly during the copy.</li>
+      <li><strong>No caller code runs under the lock</strong> — the registry invokes no callbacks, so the
+      lock cannot be held across user code.</li>
+    </ul>
+    <p>The tradeoff is one mutex serializing all recording calls; that is deliberate for a small
+    in-process registry.</p>
+
+    <h2 id="compare">Comparison with other Go metrics libraries</h2>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Capability</th><th>metric</th><th>Prometheus client_golang</th><th>expvar</th><th>OpenTelemetry Go metrics</th><th>rcrowley/go-metrics</th></tr>
+        <tr><td>Counters and gauges</td><td>✓</td><td>✓</td><td>◐ <code>Int</code>/<code>Float</code> have <code>Add</code> and <code>Set</code>, no kind</td><td>✓</td><td>✓</td></tr>
+        <tr><td>Labels or dimensions</td><td>✓ fixed schema per name</td><td>✓ declared labels</td><td>✗</td><td>✓ attributes</td><td>✗ names only</td></tr>
+        <tr><td>Series cardinality cap</td><td>✗* caller-managed</td><td>✗ application-managed</td><td>✗</td><td>◐ cardinality limit setting</td><td>✗</td></tr>
+        <tr><td>Deterministic sorted snapshot</td><td>✓ typed <code>Snapshot</code></td><td>◐ <code>Gather</code> output</td><td>◐ JSON map only</td><td>◐ reader/export pipeline</td><td>◐ per-metric snapshots</td></tr>
+        <tr><td>Histograms, summaries, timers</td><td>✗*</td><td>✓</td><td>✗</td><td>✓</td><td>✓</td></tr>
+        <tr><td>HTTP handler or exporter pipeline</td><td>✗*</td><td>✓ <code>promhttp</code></td><td>✓ <code>/debug/vars</code></td><td>✓ exporters</td><td>◐ reporters</td></tr>
+        <tr><td>No process-global state</td><td>✓</td><td>◐ <code>DefaultRegisterer</code></td><td>◐ global registry</td><td>◐ global provider</td><td>◐ <code>DefaultRegistry</code></td></tr>
+        <tr><td>Runtime dependencies</td><td>✓ none</td><td>✗ module</td><td>✓ stdlib</td><td>✗ modules</td><td>✗ module</td></tr>
+      </table>
+    </div>
+    <p>Legend: <code>✓</code> supported or built in · <code>◐</code> partial, opt-in, or needs a qualifier · <code>✗</code> not built in · <code>✗*</code> not built in by design (separate concern).</p>
+
+    <h2 id="integrate">Integrating with other bricks</h2>
+    <p><code>metric</code> imports no other brick and no other brick imports it; integration happens
+    at the app level by wrapping operations or interfaces. Every existing brick can be observed
+    this way, with one partial case:</p>
+    <div class="table-wrap">
+      <table>
+        <tr><th>Brick</th><th>Integrates?</th><th>Mechanism</th><th>Limit</th></tr>
+        <tr><td><code>cli</code></td><td>✓</td><td>Parse recorded names or label values and pass them to <code>Add</code> or <code>Set</code>.</td><td><code>metric</code> never reads flags.</td></tr>
+        <tr><td><code>cfg</code></td><td>✓</td><td>Read settings such as a metric name, label value, or gauge value and pass them in.</td><td><code>metric</code> never reads config.</td></tr>
+        <tr><td><code>app</code></td><td>✓</td><td>Construct the registry in app wiring; optional components or handlers call <code>Snapshot</code>.</td><td><code>metric</code> owns no goroutine or handler.</td></tr>
+        <tr><td><code>log</code></td><td>✓</td><td>Emit selected snapshot values as ordered log fields from app code.</td><td>No direct logger hook in <code>metric</code>.</td></tr>
+        <tr><td><code>retry</code></td><td>✓</td><td>Wrap the attempt or <code>Retryable</code> predicate to record attempts and failures.</td><td><code>retry</code> exposes no observer callback.</td></tr>
+        <tr><td><code>circuit</code></td><td>✓</td><td>Wrap <code>Do</code> outcomes to count calls, failures, and <code>ErrOpen</code>; <code>Set</code> a gauge from <code>State</code>.</td><td><code>circuit</code> exposes no hook inside <code>Do</code>.</td></tr>
+        <tr><td><code>ratelimit</code></td><td>✓</td><td>Record <code>Allow</code> decisions and <code>Wait</code> outcomes around calls.</td><td><code>ratelimit</code> exposes no observer callback.</td></tr>
+        <tr><td><code>health</code></td><td>✓</td><td>Implement <code>health.Checker</code> as a wrapper that records runs and failures around <code>Check</code>.</td><td><code>health</code> excludes metric hooks by contract.</td></tr>
+        <tr><td><code>cache</code></td><td>◐</td><td>Wrap <code>Get</code>, <code>Set</code>, <code>Delete</code>, and <code>Len</code> to count operations, hits, and misses.</td><td>Internal expiry and eviction are not observable; <code>cache</code> has no hooks.</td></tr>
+        <tr><td><code>metric</code></td><td>n/a</td><td>Imports no other brick.</td><td>App imports both sides.</td></tr>
+      </table>
+    </div>
+    <p>The integration patterns are exercised by
+    <a href="https://github.com/brickbay/bricks-go/blob/main/examples/metric/integration_test.go"><code>examples/metric/integration_test.go</code></a>:
+    cli and cfg values, log snapshot fields, app task wiring, health checkers, retry attempts,
+    circuit calls and rejections, rate limiter decisions, and cache hits and misses are covered
+    without any brick importing another.</p>
+
+    <h2 id="composition">Compose with cfg and cli</h2>
+    <p>Bricks do not import each other. Parse metric settings at the app level and pass them in:</p>
+    <div class="code" data-lang="go"><span class="lang">go</span><button class="copy">copy</button><pre>route, err := conf.String(&quot;metric.route&quot;)
+if err != nil {
+	return err
+}
+r := metric.New()
+if err := r.Add(&quot;requests_total&quot;, 1, metric.Label{Name: &quot;route&quot;, Value: route}); err != nil {
+	return err
+}</pre></div>
+    <p>Runnable copy: <a href="https://github.com/brickbay/bricks-go/blob/main/examples/metric/main.go"><code>examples/metric</code></a>.</p>
+
+    <h2 id="contract">Contract and source</h2>
+    <p>The accepted behavior is in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/ascii/metric/metric.ascii"><code>ascii/metric/metric.ascii</code></a>.
+    Package docs and failure modes live in
+    <a href="https://github.com/brickbay/bricks-go/blob/main/pkg/metric/README.md"><code>pkg/metric/README.md</code></a>
+    and <code>pkg/metric/brick.json</code>.</p>
+  </main>
+
+  <aside class="toc">
+    <nav aria-label="On this page">
+      <div class="group">on this page</div>
+      <a href="#when-to-use-it">When to use it</a>
+      <a href="#quick-start">Quick start</a>
+      <a href="#construction">Construction</a>
+      <a href="#metrics">Counters, gauges, and labels</a>
+      <a href="#overflow">Overflow and gauges</a>
+      <a href="#snapshots">Snapshots</a>
+      <a href="#publishing">Publishing</a>
+      <a href="#concurrency">Concurrency</a>
+      <a href="#compare">Comparison with other libraries</a>
+      <a href="#integrate">Integrating with other bricks</a>
+      <a href="#composition">Compose with cfg and cli</a>
+      <a href="#contract">Contract</a>
+    </nav>
+  </aside>
+</div>
+
+<footer class="foot">
+  <div class="foot-inner">
+    <span>bricks-go · brickbay</span>
+    <span class="right">
+      <a href="../../index.html">home</a>
+      <a href="https://github.com/brickbay/bricks-go">source</a>
+      <a href="https://github.com/brickbay/bricks-go/tree/main/examples">examples</a>
+    </span>
+  </div>
+</footer>
+<script src="../../assets/docs.js"></script>
+</body>
+</html>

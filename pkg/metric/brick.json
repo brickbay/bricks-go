@@ -1,0 +1,30 @@
+{
+  "name": "metric",
+  "type": "brick",
+  "language": "go",
+  "kind": "linked",
+  "port": null,
+  "concurrency": "safe",
+  "capabilities": {
+    "offline": true,
+    "network": false,
+    "durable": false,
+    "single-writer": false,
+    "needs-admin": false
+  },
+  "module": "github.com/brickbay/bricks-go",
+  "package": "github.com/brickbay/bricks-go/pkg/metric",
+  "spec": "1.x",
+  "when_to_use": "Apps that need a small in-memory metric registry that takes metric attributes on each recording call for named counters and gauges, optional labels, deterministic sorted snapshots, and concurrency-safe state without configuration, a framework, exporter, or global state.",
+  "failure_modes": [
+    "New returns an empty registry taking no configuration, clock, callback, or external dependency, and registries created by separate calls share no state",
+    "Add checks inputs in order name, labels, delta: it rejects an empty name, an empty label name, duplicate label names, and delta at or below 0 with an error wrapping ErrInvalidMetric naming the field and rule, and changes nothing on rejection",
+    "Set checks inputs in order name, labels: it rejects an empty name, an empty label name, and duplicate label names with an error wrapping ErrInvalidMetric naming the field and rule, and changes nothing on rejection",
+    "the first successful recording under a name establishes its kind and sorted label-name schema; labels may be passed in any order and are stored sorted by name",
+    "Add rejects a name stored as a Gauge with field kind and rule must be counter; Set rejects a name stored as a Counter with field kind and rule must be gauge; both check kind before labels",
+    "Add and Set reject a label-name set that differs from the stored schema with field labels and rule must match the metric label names",
+    "Add rejects an addition whose result would exceed the signed 64-bit maximum with field delta and rule would overflow, leaving the value unchanged; Set accepts any signed 64-bit value",
+    "Snapshot does not mutate registry state and returns samples sorted ascending by metric name, then by label values in the metric's sorted label-name order, with labels sorted by name and fresh slices that share no backing array with registry state or later snapshots",
+    "Add, Set, and Snapshot are safe for concurrent calls with all mutable state guarded by one lock; concurrent counter additions are not lost, gauge sets have one winning value, conflicting first recordings establish one kind and schema, and snapshots observe a consistent state"
+  ]
+}

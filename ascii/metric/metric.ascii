@@ -1,0 +1,265 @@
+module metric.metric
+
+# Accepted contract for the metric brick: one in-memory metric registry seam
+# that stores named counters and gauges, optionally labeled, and returns
+# deterministic sorted snapshots. Metric attributes (name, kind, labels, and
+# value) are supplied with each recording call; the registry takes no
+# configuration. State is guarded by one lock for concurrent use.
+#
+# External concepts, represented as opaque handles here: Integer is a signed
+# 64-bit integer value; Fault is a failure value returned by an operation,
+# carrying its identity for the caller's error checks.
+#
+# Out of scope by decision, not by omission: histograms, summaries, timers,
+# quantiles, rate calculations, series limits or cardinality caps, push or
+# pull exporters, flush or drain operations, HTTP handlers, serialization
+# formats, timestamps, persistence, background collection or aggregation
+# goroutines, deletion or reset operations, labeled schema evolution, and
+# importing another brick. An app that reads metric settings from cfg or cli
+# parses them itself and passes values into recording calls; an app that wants
+# to bound cardinality, timestamp, publish, or observe another brick does so
+# at the app level.
+
+type Fault = Text
+
+enum Kind
+  Counter
+  Gauge
+
+type Label = {
+  name: Text,
+  value: Text
+}
+
+type Sample = {
+  name: Text,
+  kind: Kind,
+  labels: List<Label>,
+  value: Integer
+}
+
+type Snapshot = {
+  samples: List<Sample>
+}
+
+type Registry = {
+  series: List<Sample>
+}
+
+feature Registry
+  input: { name: Text, delta: Integer, value: Integer, labels: List<Label> }
+  output: { registry: Registry, fault: ?Fault, snapshot: Snapshot }
+
+  architecture metric-registry
+    +-------------------+   add, set   +-------------------+
+    | Caller            |------------->| Registry          |
+    | app or component  |  name, labels| counters + gauges |
+    +---------+---------+              +----------+--------+
+              |                                   |
+              | snapshot()                        | sorted copy
+              v                                   v
+    +-------------------+   samples    +-------------------+
+    | Snapshot          |<-------------| Registry state    |
+    | sorted samples    |  fresh copy  | one lock, sorted  |
+    +-------------------+              +-------------------+
+
+  relationships registry-model
+    +----------+  composition 0..* +--------+
+    | Registry |------------------>| Sample |
+    +----------+  snapshot list    +--------+
+
+  operation new() -> Registry
+    MUST return an empty registry.
+    MUST take no configuration, clock, callback, or external dependency.
+    MUST keep all mutable state inside one registry: registries created by
+    separate calls share no state.
+
+  operation add(registry: Registry, name: Text, delta: Integer, labels: List<Label>) -> ?Fault
+    MUST check inputs in this order and report the first rejected input:
+    name, labels, delta.
+    MUST reject an empty name as field "name".
+    MUST reject a label with an empty name as field "labels".
+    MUST reject duplicate label names as field "labels".
+    MUST reject delta at or below 0 as field "delta" with rule "must be positive".
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned fault, wrapping ErrInvalidMetric.
+    MUST accept labels in any order and treat two label lists as equal when
+    they carry the same label names and values.
+    MUST, when no metric is stored under name, establish a Counter metric
+    whose label schema is the sorted label names, unless a later check
+    rejects the call.
+    MUST reject a call for a name already stored as a Gauge as field "kind"
+    with rule "must be counter".
+    MUST reject a call whose label name set differs from the stored label
+    schema for name as field "labels" with rule "must match the metric label names".
+    MUST reject a call whose value would exceed the maximum signed 64-bit
+    integer as field "delta" with rule "would overflow".
+    MUST change no metric, series, schema, or value when any check rejects
+    the call.
+    MUST add delta to the existing series value, or create the series with
+    value delta when the series is new.
+    MUST be safe for concurrent calls with other add, set, and snapshot
+    calls.
+
+  operation set(registry: Registry, name: Text, value: Integer, labels: List<Label>) -> ?Fault
+    MUST check inputs in this order and report the first rejected input:
+    name, labels.
+    MUST reject an empty name as field "name".
+    MUST reject a label with an empty name as field "labels".
+    MUST reject duplicate label names as field "labels".
+    MUST carry the offending field name and a message naming the rejected
+    rule in the returned fault, wrapping ErrInvalidMetric.
+    MUST accept labels in any order and treat two label lists as equal when
+    they carry the same label names and values.
+    MUST, when no metric is stored under name, establish a Gauge metric
+    whose label schema is the sorted label names, unless a later check
+    rejects the call.
+    MUST reject a call for a name already stored as a Counter as field
+    "kind" with rule "must be gauge".
+    MUST reject a call whose label name set differs from the stored label
+    schema for name as field "labels" with rule "must match the metric label names".
+    MUST accept any signed 64-bit integer value, including 0 and negative
+    values.
+    MUST change no metric, series, schema, or value when any check rejects
+    the call.
+    MUST set the series value to value, or create the series with value
+    value when the series is new.
+    MUST be safe for concurrent calls with other add, set, and snapshot
+    calls.
+
+  operation snapshot(registry: Registry) -> Snapshot
+    MUST NOT mutate registry state.
+    MUST include every series stored at the time registry state is read,
+    and no series that was not stored.
+    MUST sort samples ascending by metric name.
+    MUST sort samples that share a metric name ascending by their label
+    values in the metric's sorted label-name order.
+    MUST carry for each sample the metric name, its Kind, labels sorted
+    ascending by label name with their values, and the series value at
+    snapshot time.
+    MUST return zero samples for an empty registry.
+    MUST return samples and label slices that share no mutable backing array
+    with registry state or with a later snapshot, so caller mutations never
+    affect the registry or later snapshots.
+    MUST be safe for concurrent calls with add and set.
+
+  sequence add-and-snapshot
+    +---------+                 +---------+
+    | Caller  |                 | Store   |
+    +----+----+                 +----+----+
+         |                           |
+         |                           |
+         | add(hits, 1, zone=a)      |
+         |-------------------------->|
+         |                           | no fault; Counter
+         |<--------------------------|
+         |                           |
+         | set(hits, 4, zone=a)      |
+         |-------------------------->|
+         |                           | kind must be gauge
+         |<--------------------------|
+         |                           |
+         | snapshot()                |
+         |-------------------------->|
+         |                           | lock; copy sorted samples
+         |<--------------------------| hits zone=a = 1
+         |                           |
+         | add(hits, 1, zone=a)      |
+         |-------------------------->|
+         |                           | value now 2
+         |<--------------------------|
+
+  decision add-flow
+    if name is empty
+      then reject with field "name"
+    else if any label name is empty or duplicated
+      then reject with field "labels"
+    else if delta is at or below 0
+      then reject with field "delta" rule must be positive
+    else lock the registry
+      if name exists as a Gauge
+        then reject with field "kind" rule must be counter
+      else if name exists with a different label name set
+        then reject with field "labels" rule must match the metric label names
+      else if the series value plus delta exceeds the signed 64-bit maximum
+        then reject with field "delta" rule would overflow
+      else create the metric or series when absent and add delta
+      unlock the registry
+
+  example zero-config
+    add("requests", 1), add("requests", 2)
+    snapshot()
+    => one Counter sample named "requests" with no labels and value 3
+
+  example counter-and-gauge
+    add("requests", 5, Label{"route", "/a"}),
+    set("queue_depth", -2, Label{"worker", "w1"})
+    snapshot()
+    => two samples sorted by name: "queue_depth" Gauge with labels
+       [worker=w1] value -2; "requests" Counter with labels [route=/a]
+       value 5
+
+  example label-order
+    add("hits", 1, Label{"zone", "a"}, Label{"path", "/x"}),
+    add("hits", 1, Label{"path", "/x"}, Label{"zone", "a"})
+    snapshot()
+    => one Counter sample for "hits" with labels sorted as [path=/x,
+       zone=a] and value 2
+
+  example kind-conflict
+    add("workers", 1), set("workers", 4)
+    => set returns a fault wrapping ErrInvalidMetric with field "kind" and
+       rule "must be gauge"; the Counter value remains 1
+
+  example schema-mismatch
+    add("hits", 1, Label{"zone", "a"}),
+    add("hits", 1, Label{"region", "a"})
+    => the second add returns a fault wrapping ErrInvalidMetric with field
+       "labels" and rule "must match the metric label names"; the stored
+       series and schema are unchanged
+
+  example many-series
+    add("hits", 1, Label{"zone", "a"}),
+    add("hits", 1, Label{"zone", "b"}), add("hits", 1, Label{"zone", "c"})
+    snapshot()
+    => three Counter samples for "hits" sorted by zone value a, b, c with
+       value 1 each
+
+  example overflow
+    add("bytes", 9223372036854775807), add("bytes", 1)
+    => the second add returns a fault wrapping ErrInvalidMetric with field
+       "delta" and rule "would overflow"; the stored value remains
+       9223372036854775807
+
+  example snapshot-order
+    add("b", 1, Label{"zone", "z"}),
+    add("b", 1, Label{"zone", "a"}), add("a", 1)
+    snapshot()
+    => samples are ordered by name then label value: "a" then "b" zone=a
+       then "b" zone=z
+
+  example snapshot-copy
+    add("hits", 1, Label{"zone", "a"});
+    first: snapshot(); mutate first.samples[0].labels[0].value and
+    first.samples; second: snapshot()
+    => second still shows label zone=a and value 1 with its own slices
+
+  example concurrent-counter
+    eight concurrent add calls of 1 for "hits" with no labels
+    snapshot()
+    => all eight calls succeed and the "hits" Counter sample has value 8
+
+  example concurrent-kind-conflict
+    concurrent add("workers", 1) and set("workers", 1) on a new name
+    => exactly one succeeds and establishes the kind; the other returns a
+       fault wrapping ErrInvalidMetric with field "kind"; no call panics
+
+  # Concurrency and safety
+
+  MUST keep all mutable metric definitions, series, and values guarded by
+  one lock.
+  MUST serialize each recording call and each snapshot read under that lock
+  so concurrent counter additions are not lost, gauge sets have one winning
+  value, conflicting first recordings establish one kind and schema, and
+  snapshots observe a consistent state.
+  MUST NOT invoke caller-supplied code during add, set, or snapshot.
